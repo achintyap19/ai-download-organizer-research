@@ -35,7 +35,7 @@ def scan_persona(persona_dir: pathlib.Path):
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--strategy", choices=["01", "02", "02c", "03", "03b", "03c", "03d", "04a", "04b", "04c", "04d"], required=True)
+    ap.add_argument("--strategy", choices=["01", "02", "02c", "03", "03b", "03c", "03d", "04a", "04a_v2", "04b", "04c", "04d"], required=True)
     ap.add_argument("--test-root", default="datasets/test_set_v1")
     ap.add_argument("--out-csv", default=None)
     args = ap.parse_args()
@@ -45,7 +45,10 @@ def main() -> None:
     out_csv = REPO_ROOT / (args.out_csv or f"experiments/results/strategy{args.strategy}_test_set_v1_predictions.csv")
     out_csv.parent.mkdir(parents=True, exist_ok=True)
 
-    if args.strategy == "04a":
+    if args.strategy == "04a_v2":
+        from improved_llm_classifier import ImprovedLocalLLMClassifier
+        clf = ImprovedLocalLLMClassifier(reuse_04a_conf=0.88)
+    elif args.strategy == "04a":
         from llm_classifier import LocalLLMClassifier
         clf = LocalLLMClassifier(backend="ollama", model_name="qwen3.5:4b-8k", tag="04a_ollama_qwen35_4b")
     elif args.strategy == "04b":
@@ -56,7 +59,7 @@ def main() -> None:
         clf = LocalLLMClassifier(backend="lmstudio", model_name="local-model", tag="04c_lmstudio")
     elif args.strategy == "04d":
         from llm_classifier import LocalLLMClassifier
-        clf = LocalLLMClassifier(backend="groq", model_name="llama-3.3-70b-versatile", tag="04d_groq_llama33_70b")
+        clf = LocalLLMClassifier(backend="groq", model_name="openai/gpt-oss-120b", tag="04d_groq_openai_gpt_oss_120b")
     elif args.strategy == "03d":
         from hybrid_dense_sparse_v3 import SubProtoKNNHybridClassifier
         model_path = REPO_ROOT / "strategies/03_dense_embeddings/artifacts/hybrid_dense_sparse_v3_14cat.joblib"
