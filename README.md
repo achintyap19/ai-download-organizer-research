@@ -60,7 +60,7 @@ Evaluated strictly as a black-box benchmark (zero test-set inspection; all train
 | **Strategy 04A-v2** (`Ollama qwen3.5:4b-8k`, Few-Shot + Img Guard) | **Native 14-cat** | `80.2%` | `90.3%` (`87.7-92.5%`) | **`93.7%`** (`555`) | `5.9%` | **`35` (`5.9%`)** | `81.2%` *(14 cats)* |
 | **Strategy 04A** (`Ollama qwen3.5:4b-8k`, Zero-Shot) | **Native 14-cat** | **`83.7%`** | **`90.8%`** (`88.2-92.9%`) | **`93.3%`** (`536`) | `9.2%` | `36` (`6.1%`) | **`84.6%`** *(14 cats)* |
 
-See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/02c_purpose_first_ml_analysis.md`](docs/02c_purpose_first_ml_analysis.md), and [`docs/03_dense_embeddings_analysis.md`](docs/03_dense_embeddings_analysis.md) for the full group, source, flag, and error breakdowns across Strategies 01?03B.
+See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/02c_purpose_first_ml_analysis.md`](docs/02c_purpose_first_ml_analysis.md), [`docs/03_dense_embeddings_analysis.md`](docs/03_dense_embeddings_analysis.md), and [`docs/04_local_llm_analysis.md`](docs/04_local_llm_analysis.md) for the full group, source, flag, and error breakdowns across Strategies 01?04.
 
 ---
 
