@@ -66,7 +66,7 @@ Disambiguation rules:
 3. Support English, Hindi, and Hinglish text seamlessly.
 4. Set needs_review=true if the file has no readable text and an uninformative filename, or if two categories are nearly tied.
 
-Return ONLY valid JSON matching the requested schema."""
+Return ONLY compact JSON with keys: {"category": str, "confidence": float, "secondary_category": str, "needs_review": bool}. Do not include explanations."""
 
 JSON_SCHEMA: Dict[str, Any] = {
     "type": "object",
@@ -75,9 +75,8 @@ JSON_SCHEMA: Dict[str, Any] = {
         "confidence": {"type": "number"},
         "secondary_category": {"type": "string", "enum": TAXONOMY_CATEGORIES},
         "needs_review": {"type": "boolean"},
-        "reason": {"type": "string"},
     },
-    "required": ["category", "confidence", "secondary_category", "needs_review", "reason"],
+    "required": ["category", "confidence", "secondary_category", "needs_review"],
     "additionalProperties": False,
 }
 
@@ -100,14 +99,27 @@ def _build_user_prompt(r: FileRecord) -> str:
 
 def _extract_json_obj(raw: str) -> Dict[str, Any]:
     raw = raw.strip()
-    # Strip <think>...</think> if emitted by reasoning models
     raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
         m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
         if m:
-            return json.loads(m.group(0))
+            try:
+                return json.loads(m.group(0))
+            except json.JSONDecodeError:
+                pass
+        cat_m = re.search(r'"category"\s*:\s*"([^"]+)"', raw)
+        if cat_m:
+            conf_m = re.search(r'"confidence"\s*:\s*([0-9.]+)', raw)
+            sec_m = re.search(r'"secondary_category"\s*:\s*"([^"]+)"', raw)
+            rev_m = re.search(r'"needs_review"\s*:\s*(true|false)', raw, re.I)
+            return {
+                "category": cat_m.group(1),
+                "confidence": float(conf_m.group(1)) if conf_m else 0.70,
+                "secondary_category": sec_m.group(1) if sec_m else "Other",
+                "needs_review": (rev_m.group(1).lower() == "true") if rev_m else False,
+            }
         raise
 
 
@@ -188,7 +200,7 @@ class LocalLLMClassifier(BaseClassifier):
                     {"role": "user", "content": user_prompt},
                 ],
                 "temperature": 0.0,
-                "max_tokens": 180,
+                "max_tokens": 96,
                 "response_format": {"type": "json_object"},
             }
             headers = {
