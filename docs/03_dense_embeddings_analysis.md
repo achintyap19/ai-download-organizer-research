@@ -89,3 +89,16 @@ Upgrading the dense backbone to **`BAAI/bge-m3`** (1024-D, 8,192-token context) 
   - `hi / hinglish` (`n = 40`): `27.5% -> 32.5%` strict (`+5.0%`), `50.0% -> 57.5%` lenient (`+7.5%`), `70.0%` auto-move precision.
   - `multi_page` (`n = 67`): `52.2% -> 56.7%` strict (`+4.5%`), `87.0%` auto-move precision.
 - **Latency Trade-off:** `2,765.00s` across 604 files (~4.58s/file on CPU) vs. `452.84s` (~0.75s/file) for `multilingual-e5-small` in 03B?making `bge-m3` ideal for asynchronous batch indexing or Strategy 05 cascade escalation, while `02C` (`~8s` total, `66.3%` strict / `81.2%` lenient) remains the fastest high-throughput primary tier.
+
+---
+
+## 7. Strategy 03D (`05d8c5f`) ? Subcategory NL Prototypes + Cosine $k$-NN + Weak-Class Expansion
+Implementing three targeted refinements?(1) **4?5 natural-language subcategory descriptions per category** with max-similarity pooling, (2) **SHA-256-disjoint training expansion** (`n = 574 -> 661`, raising `Work_Professional` `10 -> 45`, `Home_Household` `6 -> 36`, `Personal_IDs_Records` `14 -> 26`), and (3) a **distance-weighted cosine $k$-NN head** ($k = 7$) over SHA-256-cached `multilingual-e5-small` multi-view embeddings?achieved the strongest overall strict accuracy and Macro-F1 across all evaluated models while running ~7x faster on CPU than `03C`:
+
+- **Overall (`n = 590`):** **`66.6%` Strict** / **`80.2%` Lenient** (`95% CI: 76.8?83.2%`) | **`68.1%` Macro-F1** (beating `02C`, `03`, `03B`, and `03C`).
+- **Operational Safety:** `469` auto-moved @ **`89.3%` precision** (`+3.1%` over `03C`), `20.5%` manual review (`121` files), **`50` unflagged wrong** (`-20` vs. `03C`), and `100.0%` manual-review routing on `password_protected` (`0` silent errors).
+- **Real-World & Weak-Class Gains (`03D` vs. `03C`):**
+  - `real_download` (`n = 76`): `75.0% -> 81.6%` strict (`+6.6%`), `82.9% -> 89.5%` lenient, **`95.3%` auto-move precision**.
+  - `images` (`n = 158`): `65.8% -> 70.9%` strict (`+5.1%`), `94.3%` lenient, **`96.4%` auto-move precision**.
+  - `multi_page` (`n = 67`): `56.7% -> 64.2%` strict (`+7.5%`), `62.7% -> 70.1%` lenient.
+  - Weak-Class F1 Jumps: `Home_Household` (`24.4 -> 36.4`, `+12.0`), `Personal_IDs_Records` (`56.4 -> 64.7`, `+8.3`), `Travel` (`75.0 -> 82.4`, `+7.4`), `Work_Professional` (`20.5 -> 25.0`, `100.0%` precision).

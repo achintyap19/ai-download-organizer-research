@@ -14,6 +14,7 @@ Compare deterministic, statistical, semantic, and generative classification pipe
 | **03. Dense Embeddings** (`a208217`) | `multilingual-e5-small` (384-D) + Taxonomy Prototypes | **Completed** | - *(14-cat native)* | `60.3%` Strict / `74.9%` Lenient | **`91.2%`** (`330` moved) | **`29` (`4.9%`)** | `61.7%` *(14 cats)* |
 | **03B. Hybrid Dense-Sparse** (`b88d6ae`) | Head-Tail `multilingual-e5-small` + Purpose-Gated TF-IDF | **Completed** | - *(14-cat native)* | `63.1%` Strict / `77.8%` Lenient | `82.8%` (`513` moved) | `88` (`14.9%`) | `65.0%` *(14 cats)* |
 | **03C. Multi-View BGE-M3 Hybrid** (`486b86c`) | Multi-Window `BAAI/bge-m3` + Purpose-Gated TF-IDF + Guardrails | **Completed** | - *(14-cat native)* | `63.2%` Strict / `78.3%` Lenient | `86.2%` (`506` moved) | `70` (`11.9%`) | `64.7%` *(14 cats)* |
+| **03D. SubProto + Cosine k-NN Hybrid** (`05d8c5f`) | Subcategory NL Prototypes + Cosine $k$-NN + Expanded Weak Classes | **Completed** | - *(14-cat native)* | **`66.6%` Strict** / `80.2%` Lenient | **`89.3%`** (`469` moved) | **`50` (`8.5%`)** | **`68.1%`** *(14 cats)* |
 | **04. Local LLM** | Quantized Local SLM via Ollama (Constrained JSON Schema) | Planned | - | ? | - | ? | - |
 | **05. Hybrid Cascade** | Rules -> Embeddings -> Local LLM Escalation | Planned | - | ? | - | ? | - |
 
