@@ -15,7 +15,9 @@ Compare deterministic, statistical, semantic, and generative classification pipe
 | **03B. Hybrid Dense-Sparse** (`b88d6ae`) | Head-Tail `multilingual-e5-small` + Purpose-Gated TF-IDF | **Completed** | - *(14-cat native)* | `63.1%` Strict / `77.8%` Lenient | `82.8%` (`513` moved) | `88` (`14.9%`) | `65.0%` *(14 cats)* |
 | **03C. Multi-View BGE-M3 Hybrid** (`486b86c`) | Multi-Window `BAAI/bge-m3` + Purpose-Gated TF-IDF + Guardrails | **Completed** | - *(14-cat native)* | `63.2%` Strict / `78.3%` Lenient | `86.2%` (`506` moved) | `70` (`11.9%`) | `64.7%` *(14 cats)* |
 | **03D. SubProto + Cosine k-NN Hybrid** (`05d8c5f`) | `multilingual-e5-small` Embeddings + Cosine $k$-NN + Subcategory NL Prototypes + Purpose-Gated TF-IDF | **Completed** | - *(14-cat native)* | **`66.6%` Strict** / `80.2%` Lenient | **`89.3%`** (`469` moved) | **`50` (`8.5%`)** | **`68.1%`** *(14 cats)* |
-| **04. Local LLM** | Quantized Local SLM via Ollama (Constrained JSON Schema) | Planned | - | ? | - | ? | - |
+| **04B. Local SLM (3B)** (`78032e1`) | `Ollama llama3.2:latest` (3B, Zero-Shot JSON Schema) | **Completed** | - *(14-cat native)* | `66.9%` Strict / `80.7%` Lenient | `83.3%` (`556` moved) | `93` (`15.8%`) | `65.4%` *(14 cats)* |
+| **04A-v2. Local SLM (Few-Shot)** (`b59d120`) | `Ollama qwen3.5:4b-8k` (Long Few-Shot + Img Guardrail) | **Completed** | - *(14-cat native)* | `80.2%` Strict / `90.3%` Lenient | **`93.7%`** (`555` moved) | **`35` (`5.9%`)** | `81.2%` *(14 cats)* |
+| **04A. Local SLM (4B)** (`78032e1`) | `Ollama qwen3.5:4b-8k` (Zero-Shot Constrained JSON) | **Completed** | - *(14-cat native)* | **`83.7%` Strict / `90.8%` Lenient** | **`93.3%`** (`536` moved) | **`36` (`6.1%`)** | **`84.6%`** *(14 cats)* |
 | **05. Hybrid Cascade** | Rules -> Embeddings -> Local LLM Escalation | Planned | - | ? | - | ? | - |
 
 ---
@@ -51,7 +53,12 @@ Evaluated strictly as a black-box benchmark (zero test-set inspection; all train
 | **Strategy 02B** (`best_ml_classifier.joblib`) | `--legacy` (7-cat) | `58.1%` | `58.1%` (`54.1-62.1%`) | `44.0%` (`291`) | `50.7%` | `163` (`27.6%`) | `46.3%` *(8 buckets)* |
 | **Strategy 02C** (`ml_classifier_14cat_v2.joblib`, `586dcc7`) | **Native 14-cat** | **`66.3%`** | **`81.2%`** (`77.8-84.1%`) | `86.7%` (`496`) | `15.9%` | `66` (`11.2%`) | **`67.5%`** *(14 cats)* |
 | **Strategy 03** (`dense_embedding_14cat.joblib`, `a208217`) | **Native 14-cat** | `60.3%` | `74.9%` (`71.3-78.2%`) | **`91.2%`** (`330`) | `44.1%` | **`29` (`4.9%`)** | `61.7%` *(14 cats)* |
-| **Strategy 03B** (`hybrid_dense_sparse_14cat.joblib`, `b88d6ae`) | **Native 14-cat** | `63.1%` | `77.8%` (`74.3-81.0%`) | `82.8%` (`513`) | **`13.1%`** | `88` (`14.9%`) | `65.0%` *(14 cats)* |
+| **Strategy 03B** (`hybrid_dense_sparse_14cat.joblib`, `b88d6ae`) | **Native 14-cat** | `63.1%` | `77.8%` (`74.3-81.0%`) | `82.8%` (`513`) | `13.1%` | `88` (`14.9%`) | `65.0%` *(14 cats)* |
+| **Strategy 03C** (`bge_m3_multiview_14cat.joblib`, `486b86c`) | **Native 14-cat** | `63.2%` | `78.3%` (`74.8-81.4%`) | `86.2%` (`506`) | `14.2%` | `70` (`11.9%`) | `64.7%` *(14 cats)* |
+| **Strategy 03D** (`e5_subproto_knn_14cat.joblib`, `05d8c5f`) | **Native 14-cat** | `66.6%` | `80.2%` (`76.8-83.2%`) | `89.3%` (`469`) | `20.5%` | `50` (`8.5%`) | `68.1%` *(14 cats)* |
+| **Strategy 04B** (`Ollama llama3.2:latest`, 3B Zero-Shot) | **Native 14-cat** | `66.9%` | `80.7%` (`77.3-83.7%`) | `83.3%` (`556`) | **`5.8%`** | `93` (`15.8%`) | `65.4%` *(14 cats)* |
+| **Strategy 04A-v2** (`Ollama qwen3.5:4b-8k`, Few-Shot + Img Guard) | **Native 14-cat** | `80.2%` | `90.3%` (`87.7-92.5%`) | **`93.7%`** (`555`) | `5.9%` | **`35` (`5.9%`)** | `81.2%` *(14 cats)* |
+| **Strategy 04A** (`Ollama qwen3.5:4b-8k`, Zero-Shot) | **Native 14-cat** | **`83.7%`** | **`90.8%`** (`88.2-92.9%`) | **`93.3%`** (`536`) | `9.2%` | `36` (`6.1%`) | **`84.6%`** *(14 cats)* |
 
 See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/02c_purpose_first_ml_analysis.md`](docs/02c_purpose_first_ml_analysis.md), and [`docs/03_dense_embeddings_analysis.md`](docs/03_dense_embeddings_analysis.md) for the full group, source, flag, and error breakdowns across Strategies 01?03B.
 
@@ -97,18 +104,7 @@ See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/0
     ├── test_fault_tolerance.py            # Corrupt PDF, encrypted PDF & out-of-taxonomy fallback tests
     └── test_executor_rollback.py          # Post-move edit & rename rollback safety tests
 
-## Benchmark Results (`datasets/test_set_v1`, n = 590)
-
-| Strategy | Architecture | Strict Acc. | Lenient Acc. | Macro-F1 | Auto-Move Prec. (Vol) | Review Rate | Avg Latency / File |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **01** | Deterministic Rules & Guardrails | `5.3%` | `5.4%` | `18.9` | `9.7%` (`321`) | `45.6%` | `<0.05s` |
-| **02C** | Purpose-First ML (`TF-IDF + Linear/GBT`) | `66.3%` | `81.2%` | `67.5` | `86.7%` (`496`) | `15.9%` | `<0.10s` |
-| **03D** | `multilingual-e5-small` + Distance-Weighted $k$-NN + Hybrid | `66.6%` | `80.2%` | `68.1` | `89.3%` (`469`) | `20.5%` | `~0.40s` |
-| **04B** | Local SLM (`Ollama llama3.2:latest`, 3B, Zero-Shot) | `66.9%` | `80.7%` | `65.4` | `83.3%` (`556`) | `5.8%` | `~2.68s` |
-| **04A-v2** | Local SLM (`Ollama qwen3.5:4b-8k`, Long Few-Shot + Img Guard) | `80.2%` | `90.3%` | `81.2` | `93.7%` (`555`) | `5.9%` | `~1.56s*` |
-| **04A** | **Local SLM (`Ollama qwen3.5:4b-8k`, Zero-Shot)** | **`83.7%`** | **`90.8%`** | **`84.6`** | **`93.3%` (`536`)** | **`9.2%`** | `~5.01s` |
-
-*`04A-v2` reuses cached `04A` predictions when `confidence >= 0.88` on non-ambiguous categories.*
+---
 
 ### Key Strategy 04 Findings
 1. **Multilingual 4B SLM vs. English-Centric 3B SLM (`04A` vs. `04B`):** `qwen3.5:4b-8k` outperforms `llama3.2:3b` by **+16.8% strict accuracy** (`83.7%` vs. `66.9%`) and **+19.2 Macro-F1** (`84.6` vs. `65.4`), driven by stronger code-switched `hi/hinglish` (`70.0%` vs. `42.5%`) and `Home_Household` (`73.8` vs. `10.5` F1) understanding.
