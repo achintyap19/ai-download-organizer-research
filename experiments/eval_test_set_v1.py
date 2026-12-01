@@ -34,7 +34,7 @@ def scan_persona(persona_dir: pathlib.Path):
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--strategy", choices=["01", "02", "02c", "03"], required=True)
+    ap.add_argument("--strategy", choices=["01", "02", "02c", "03", "03b"], required=True)
     ap.add_argument("--test-root", default="datasets/test_set_v1")
     ap.add_argument("--out-csv", default=None)
     args = ap.parse_args()
@@ -44,7 +44,11 @@ def main() -> None:
     out_csv = REPO_ROOT / (args.out_csv or f"experiments/results/strategy{args.strategy}_test_set_v1_predictions.csv")
     out_csv.parent.mkdir(parents=True, exist_ok=True)
 
-    if args.strategy == "03":
+    if args.strategy == "03b":
+        from hybrid_dense_sparse import DenseSparseHybridClassifier
+        model_path = REPO_ROOT / "strategies/03_dense_embeddings/artifacts/hybrid_dense_sparse_14cat.joblib"
+        clf = DenseSparseHybridClassifier(artifact_path=model_path)
+    elif args.strategy == "03":
         from embedding_classifier import DenseEmbeddingClassifier
         model_path = REPO_ROOT / "strategies/03_dense_embeddings/artifacts/dense_embedding_14cat.joblib"
         clf = DenseEmbeddingClassifier(artifact_path=model_path)
