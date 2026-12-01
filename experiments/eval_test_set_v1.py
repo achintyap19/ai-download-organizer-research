@@ -10,6 +10,7 @@ for p in (
     REPO_ROOT,
     REPO_ROOT / "strategies" / "01_rule_based",
     REPO_ROOT / "strategies" / "02_ml_classification",
+    REPO_ROOT / "strategies" / "03_dense_embeddings",
 ):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
@@ -33,7 +34,7 @@ def scan_persona(persona_dir: pathlib.Path):
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--strategy", choices=["01", "02", "02c"], required=True)
+    ap.add_argument("--strategy", choices=["01", "02", "02c", "03"], required=True)
     ap.add_argument("--test-root", default="datasets/test_set_v1")
     ap.add_argument("--out-csv", default=None)
     args = ap.parse_args()
@@ -43,7 +44,11 @@ def main() -> None:
     out_csv = REPO_ROOT / (args.out_csv or f"experiments/results/strategy{args.strategy}_test_set_v1_predictions.csv")
     out_csv.parent.mkdir(parents=True, exist_ok=True)
 
-    if args.strategy == "02c":
+    if args.strategy == "03":
+        from embedding_classifier import DenseEmbeddingClassifier
+        model_path = REPO_ROOT / "strategies/03_dense_embeddings/artifacts/dense_embedding_14cat.joblib"
+        clf = DenseEmbeddingClassifier(artifact_path=model_path)
+    elif args.strategy == "02c":
         import __main__
         from ml_classifier_v2 import PurposeFieldExtractor, PurposeFirstMLClassifier
         __main__.PurposeFieldExtractor = PurposeFieldExtractor
@@ -65,8 +70,8 @@ def main() -> None:
         if not persona_dir.is_dir():
             continue
         records = scan_persona(persona_dir)
-        for rec in records:
-            res = clf.classify(rec)
+        results = clf.classify_batch(records)
+        for rec, res in zip(records, results):
             rel = pathlib.Path(rec.path).relative_to(test_root).as_posix()
             rows.append({
                 "relative_path": rel,
