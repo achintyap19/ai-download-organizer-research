@@ -12,7 +12,8 @@ Compare deterministic, statistical, semantic, and generative classification pipe
 | **02B. Traditional ML (7-Cat)** | Multi-Modal TF-IDF + LSA + Stats *(Real Train, Rigor-Audited)* | **Completed** | **`90.59%`** *(CV-Locked)* | **`58.1%`** *(`--legacy` 7-cat)* | `44.0%` (`291` moved) | `163` (`27.6%`) | `46.3%` *(8 buckets)* |
 | **02C. Purpose-First ML (14-Cat)** (`586dcc7`) | 7-Branch Multi-Modal TF-IDF + Purpose-Gated Ext + Soft-Voting | **Completed** | - *(14-cat native)* | **`66.3%` Strict / `81.2%` Lenient** | **`86.7%`** (`496` moved) | **`66` (`11.2%`)** | **`67.5%`** *(14 cats)* |
 | **03. Dense Embeddings** (`a208217`) | `multilingual-e5-small` (384-D) + Taxonomy Prototypes | **Completed** | - *(14-cat native)* | `60.3%` Strict / `74.9%` Lenient | **`91.2%`** (`330` moved) | **`29` (`4.9%`)** | `61.7%` *(14 cats)* |
-| **03B. Hybrid Dense?Sparse** (`b88d6ae`) | Head-Tail `multilingual-e5-small` + Purpose-Gated TF-IDF | **Completed** | - *(14-cat native)* | `63.1%` Strict / `77.8%` Lenient | `82.8%` (`513` moved) | `88` (`14.9%`) | `65.0%` *(14 cats)* |
+| **03B. Hybrid Dense-Sparse** (`b88d6ae`) | Head-Tail `multilingual-e5-small` + Purpose-Gated TF-IDF | **Completed** | - *(14-cat native)* | `63.1%` Strict / `77.8%` Lenient | `82.8%` (`513` moved) | `88` (`14.9%`) | `65.0%` *(14 cats)* |
+| **03C. Multi-View BGE-M3 Hybrid** (`486b86c`) | Multi-Window `BAAI/bge-m3` + Purpose-Gated TF-IDF + Guardrails | **Completed** | - *(14-cat native)* | `63.2%` Strict / `78.3%` Lenient | `86.2%` (`506` moved) | `70` (`11.9%`) | `64.7%` *(14 cats)* |
 | **04. Local LLM** | Quantized Local SLM via Ollama (Constrained JSON Schema) | Planned | - | ? | - | ? | - |
 | **05. Hybrid Cascade** | Rules -> Embeddings -> Local LLM Escalation | Planned | - | ? | - | ? | - |
 
@@ -50,9 +51,8 @@ Evaluated strictly as a black-box benchmark (zero test-set inspection; all train
 | **Strategy 02C** (`ml_classifier_14cat_v2.joblib`, `586dcc7`) | **Native 14-cat** | **`66.3%`** | **`81.2%`** (`77.8-84.1%`) | `86.7%` (`496`) | `15.9%` | `66` (`11.2%`) | **`67.5%`** *(14 cats)* |
 | **Strategy 03** (`dense_embedding_14cat.joblib`, `a208217`) | **Native 14-cat** | `60.3%` | `74.9%` (`71.3-78.2%`) | **`91.2%`** (`330`) | `44.1%` | **`29` (`4.9%`)** | `61.7%` *(14 cats)* |
 | **Strategy 03B** (`hybrid_dense_sparse_14cat.joblib`, `b88d6ae`) | **Native 14-cat** | `63.1%` | `77.8%` (`74.3-81.0%`) | `82.8%` (`513`) | **`13.1%`** | `88` (`14.9%`) | `65.0%` *(14 cats)* |
-| **Strategy 03C** (`hybrid_dense_sparse_v2_14cat.joblib`, `486b86c`) | **Native 14-cat** | `63.2%` | `78.3%` (`74.8-81.4%`) | `86.2%` (`506`) | `14.2%` | `70` (`11.9%`) | `64.7%` *(14 cats)* |
 
-See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/02c_purpose_first_ml_analysis.md`](docs/02c_purpose_first_ml_analysis.md), and [`docs/03_dense_embeddings_analysis.md`](docs/03_dense_embeddings_analysis.md) for the full group, source, flag, and error breakdowns across Strategies 01?03C.
+See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/02c_purpose_first_ml_analysis.md`](docs/02c_purpose_first_ml_analysis.md), and [`docs/03_dense_embeddings_analysis.md`](docs/03_dense_embeddings_analysis.md) for the full group, source, flag, and error breakdowns across Strategies 01?03B.
 
 ---
 
