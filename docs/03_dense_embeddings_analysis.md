@@ -75,3 +75,17 @@ Strategy 03 evaluates whether pretrained multilingual sentence representations (
    - **Class-Weight Distortion:** `class_weight="balanced"` in the dense head over-amplified minority classes on `n = 574`, pulling `23` `Work_Professional` files into `Study_Learning`.
 3. **Next Iteration (`Strategy 03C` — `hybrid_dense_sparse_v2.py`):**
    - Upgrades the dense backbone to **`BAAI/bge-m3`** (1024-D, 8,192-token context, native English + Hindi/Hinglish), separates Title and 3-window Body (`Head 0.50 + Mid 0.20 + Tail 0.30`) embeddings, enforces an unconditional `PASSWORD_PROTECTED -> needs_review=True` guardrail, and tightens auto-move thresholds to restore `>= 90%` auto-move precision.
+
+---
+
+## 6. Strategy 03C (`486b86c`) ? Multi-View `BAAI/bge-m3` + Encrypted Guardrail Results
+Upgrading the dense backbone to **`BAAI/bge-m3`** (1024-D, 8,192-token context) with separate Title + 3-window Body pooling (`Head 0.50 + Mid 0.20 + Tail 0.30`), unweighted `C=2.5` `LogisticRegression`, tightened safety gates (`conf >= 0.42`, `margin >= 0.08`), and an unconditional `PASSWORD_PROTECTED -> needs_review=True` guardrail resolved the core safety and multilingual regressions from 03B:
+
+- **Overall (`n = 590`):** `63.2%` Strict / `78.3%` Lenient (`95% CI: 74.8?81.4%`) | `64.7%` Macro-F1
+- **Operational Safety:** `506` auto-moved @ **`86.2%` precision** (`+3.4%` over 03B), `14.2%` manual review (`84` files), **`70` unflagged wrong** (`-18` vs. 03B).
+- **Guardrail Verification (`password_protected`, `n = 12`):** **`100.0%` routed to manual review (`0` unflagged wrong)**, eliminating all 12 silent encrypted misroutes from 03B.
+- **Multilingual & Long-Document Gains (`BAAI/bge-m3`):**
+  - `mixed_language` (`n = 29`): `27.6% -> 37.9%` strict (`+10.3%`), `48.3% -> 58.6%` lenient (`+10.3%`).
+  - `hi / hinglish` (`n = 40`): `27.5% -> 32.5%` strict (`+5.0%`), `50.0% -> 57.5%` lenient (`+7.5%`), `70.0%` auto-move precision.
+  - `multi_page` (`n = 67`): `52.2% -> 56.7%` strict (`+4.5%`), `87.0%` auto-move precision.
+- **Latency Trade-off:** `2,765.00s` across 604 files (~4.58s/file on CPU) vs. `452.84s` (~0.75s/file) for `multilingual-e5-small` in 03B?making `bge-m3` ideal for asynchronous batch indexing or Strategy 05 cascade escalation, while `02C` (`~8s` total, `66.3%` strict / `81.2%` lenient) remains the fastest high-throughput primary tier.
