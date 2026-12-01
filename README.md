@@ -97,3 +97,18 @@ See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/0
     ├── test_fault_tolerance.py            # Corrupt PDF, encrypted PDF & out-of-taxonomy fallback tests
     └── test_executor_rollback.py          # Post-move edit & rename rollback safety tests
 
+## Benchmark Results (`datasets/test_set_v1`, n = 590)
+
+| Strategy | Architecture | Strict Acc. | Lenient Acc. | Macro-F1 | Auto-Move Prec. (Vol) | Review Rate | Avg Latency / File |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **01** | Deterministic Rules & Guardrails | ? | ? | ? | ? | ? | `<0.05s` |
+| **02C** | Purpose-First ML (`TF-IDF + Linear/GBT`) | ? | ? | ? | ? | ? | `<0.10s` |
+| **03D** | `multilingual-e5-small` + Distance-Weighted $k$-NN + Hybrid | `66.6%` | `80.2%` | `68.1` | `89.3%` (`469`) | `20.5%` | `~0.40s` |
+| **04B** | Local SLM (`Ollama llama3.2:latest`, 3B, Zero-Shot) | `66.9%` | `80.7%` | `65.4` | `83.3%` (`556`) | `5.8%` | `~2.68s` |
+| **04A-v2** | Local SLM (`Ollama qwen3.5:4b-8k`, Long Few-Shot + Img Guard) | `80.2%` | `90.3%` | `81.2` | `93.7%` (`555`) | `5.9%` | `~1.56s*` |
+| **04A** | **Local SLM (`Ollama qwen3.5:4b-8k`, Zero-Shot)** | **`83.7%`** | **`90.8%`** | **`84.6`** | **`93.3%` (`536`)** | **`9.2%`** | `~5.01s` |
+
+### Key Strategy 04 Findings
+1. **Multilingual 4B SLM vs. English-Centric 3B SLM (`04A` vs. `04B`):** `qwen3.5:4b-8k` outperforms `llama3.2:3b` by **+16.8% strict accuracy** (`83.7%` vs. `66.9%`) and **+19.2 Macro-F1** (`84.6` vs. `65.4`), driven by stronger code-switched `hi/hinglish` (`70.0%` vs. `42.5%`) and `Home_Household` (`73.8` vs. `10.5` F1) understanding.
+2. **Concise Zero-Shot Beats Long Few-Shot Prompts at 4B (`04A` vs. `04A-v2`):** Expanding the system prompt from ~320 to ~780 tokens diluted 4B attention on document body text (`83.7%` -> `80.2%` strict), whereas isolating the non-document screenshot OCR guardrail directly improved image lenient accuracy (`90.5%` -> `96.2%`) and `Data_Code` precision (`64.0%` -> `80.0%`).
+3. **Top Real-World & Bilingual Performance (`04A`):** Reaches **96.1% strict / 98.7% lenient** on `real_download` (`98.6%` auto-move precision), **100.0%** on `real_photo`, and **82.8% strict / 89.7% lenient** on `mixed_language` files.

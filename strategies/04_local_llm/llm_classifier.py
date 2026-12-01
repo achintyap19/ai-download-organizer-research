@@ -200,7 +200,7 @@ class LocalLLMClassifier(BaseClassifier):
                     {"role": "user", "content": user_prompt},
                 ],
                 "temperature": 0.0,
-                "max_tokens": 96,
+                "max_tokens": 512,
                 "response_format": {"type": "json_object"},
             }
             headers = {
@@ -220,10 +220,21 @@ class LocalLLMClassifier(BaseClassifier):
                     content = data["message"]["content"]
                 else:
                     content = data["choices"][0]["message"]["content"]
+                if self.backend == "groq":
+                    time.sleep(2.1)
                 return _extract_json_obj(content)
+            except urllib.error.HTTPError as exc:
+                err_body = ""
+                try:
+                    err_body = exc.read().decode("utf-8", errors="replace")[:300]
+                except Exception:
+                    pass
+                last_err = RuntimeError(f"HTTP {exc.code}: {err_body or exc.reason}")
+                wait = 15.0 * (attempt + 1) if exc.code == 429 else 2.0 * (attempt + 1)
+                time.sleep(wait)
             except Exception as exc:
                 last_err = exc
-                time.sleep(1.5 * (attempt + 1))
+                time.sleep(2.0 * (attempt + 1))
         raise RuntimeError(f"LLM call failed after 3 attempts ({self.backend}/{self.model_name}): {last_err}")
 
     def _short_circuit(self, r: FileRecord) -> Optional[ClassificationResult]:
