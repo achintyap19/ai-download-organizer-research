@@ -168,8 +168,15 @@ class LocalLLMClassifier(BaseClassifier):
     def name(self) -> str:
         return self.tag
 
-    def _cache_key(self, r: FileRecord) -> str:
+    def _prompt_hash(self) -> str:
+        return hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:16]
+
+    def _legacy_cache_key(self, r: FileRecord) -> str:
         raw = f"{self.backend}|{self.model_name}|{r.sha256}|{r.name}|{(r.extracted_text or '')[:2500]}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def _cache_key(self, r: FileRecord) -> str:
+        raw = f"{self.backend}|{self.model_name}|{self._prompt_hash()}|{r.sha256}|{r.name}|{(r.extracted_text or '')[:2500]}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     def _save_cache(self) -> None:

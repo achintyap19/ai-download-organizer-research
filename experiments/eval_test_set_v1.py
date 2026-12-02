@@ -12,6 +12,7 @@ for p in (
     REPO_ROOT / "strategies" / "02_ml_classification",
     REPO_ROOT / "strategies" / "03_dense_embeddings",
     REPO_ROOT / "strategies" / "04_local_llm",
+    REPO_ROOT / "strategies" / "05_hybrid_cascade",
 ):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
@@ -35,7 +36,7 @@ def scan_persona(persona_dir: pathlib.Path):
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--strategy", choices=["01", "02", "02c", "03", "03b", "03c", "03d", "04a", "04a_v2", "04b", "04c", "04d"], required=True)
+    ap.add_argument("--strategy", choices=["01", "02", "02c", "03", "03b", "03c", "03d", "04a", "04a_v2", "04b", "04c", "04d", "05", "05_vision"], required=True)
     ap.add_argument("--test-root", default="datasets/test_set_v1")
     ap.add_argument("--out-csv", default=None)
     args = ap.parse_args()
@@ -45,7 +46,13 @@ def main() -> None:
     out_csv = REPO_ROOT / (args.out_csv or f"experiments/results/strategy{args.strategy}_test_set_v1_predictions.csv")
     out_csv.parent.mkdir(parents=True, exist_ok=True)
 
-    if args.strategy == "04a_v2":
+    if args.strategy == "05":
+        from cascade_classifier import HybridCascadeClassifier
+        clf = HybridCascadeClassifier(escalate_conf_threshold=0.62, escalate_semantic_cats=True, use_vision_for_sparse_images=False)
+    elif args.strategy == "05_vision":
+        from cascade_classifier import HybridCascadeClassifier
+        clf = HybridCascadeClassifier(escalate_conf_threshold=0.62, escalate_semantic_cats=True, use_vision_for_sparse_images=True)
+    elif args.strategy == "04a_v2":
         from improved_llm_classifier import ImprovedLocalLLMClassifier
         clf = ImprovedLocalLLMClassifier(reuse_04a_conf=0.88)
     elif args.strategy == "04a":

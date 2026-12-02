@@ -18,7 +18,8 @@ Compare deterministic, statistical, semantic, and generative classification pipe
 | **04B. Local SLM (3B)** (`78032e1`) | `Ollama llama3.2:latest` (3B, Zero-Shot JSON Schema) | **Completed** | - *(14-cat native)* | `66.9%` Strict / `80.7%` Lenient | `83.3%` (`556` moved) | `93` (`15.8%`) | `65.4%` *(14 cats)* |
 | **04A-v2. Local SLM (Few-Shot)** (`b59d120`) | `Ollama qwen3.5:4b-8k` (Long Few-Shot + Img Guardrail) | **Completed** | - *(14-cat native)* | `80.2%` Strict / `90.3%` Lenient | **`93.7%`** (`555` moved) | **`35` (`5.9%`)** | `81.2%` *(14 cats)* |
 | **04A. Local SLM (4B)** (`78032e1`) | `Ollama qwen3.5:4b-8k` (Zero-Shot Constrained JSON) | **Completed** | - *(14-cat native)* | **`83.7%` Strict / `90.8%` Lenient** | **`93.3%`** (`536` moved) | **`36` (`6.1%`)** | **`84.6%`** *(14 cats)* |
-| **05. Hybrid Cascade** | Rules -> Embeddings -> Local LLM Escalation | Planned | - | ? | - | ? | - |
+| **05. Hybrid Cascade (Text)** | Batched `03D` (`e5-small`) -> `04A` (`qwen3.5:4b`) Escalation | **Completed** | - *(14-cat native)* | `83.4%` Strict / `92.4%` Lenient | `94.2%` (`552` moved) | `32` (`5.4%`) | `84.4%` *(14 cats)* |
+| **05-Vision. Multi-Modal Cascade** | `03D` + `04A` + `qwen3.5:4b` Vision VLM + Subfolders + Correction Mem | **Completed** | - *(14-cat native)* | **`83.7%` Strict / `92.7%` Lenient** | **`94.6%`** (`552` moved) | **`30` (`5.1%`)** | **`84.5%`** *(14 cats)* |
 
 ---
 
@@ -58,9 +59,11 @@ Evaluated strictly as a black-box benchmark (zero test-set inspection; all train
 | **Strategy 03D** (`e5_subproto_knn_14cat.joblib`, `05d8c5f`) | **Native 14-cat** | `66.6%` | `80.2%` (`76.8-83.2%`) | `89.3%` (`469`) | `20.5%` | `50` (`8.5%`) | `68.1%` *(14 cats)* |
 | **Strategy 04B** (`Ollama llama3.2:latest`, 3B Zero-Shot) | **Native 14-cat** | `66.9%` | `80.7%` (`77.3-83.7%`) | `83.3%` (`556`) | **`5.8%`** | `93` (`15.8%`) | `65.4%` *(14 cats)* |
 | **Strategy 04A-v2** (`Ollama qwen3.5:4b-8k`, Few-Shot + Img Guard) | **Native 14-cat** | `80.2%` | `90.3%` (`87.7-92.5%`) | **`93.7%`** (`555`) | `5.9%` | **`35` (`5.9%`)** | `81.2%` *(14 cats)* |
-| **Strategy 04A** (`Ollama qwen3.5:4b-8k`, Zero-Shot) | **Native 14-cat** | **`83.7%`** | **`90.8%`** (`88.2-92.9%`) | **`93.3%`** (`536`) | `9.2%` | `36` (`6.1%`) | **`84.6%`** *(14 cats)* |
+| **Strategy 04A** (`Ollama qwen3.5:4b-8k`, Zero-Shot) | **Native 14-cat** | **`83.7%`** | `90.8%` (`88.2-92.9%`) | `93.3%` (`536`) | `9.2%` | `36` (`6.1%`) | **`84.6%`** *(14 cats)* |
+| **Strategy 05** (`03D -> 04A` Batched Cascade, `t=0.62`) | **Native 14-cat** | `83.4%` | `92.4%` (`89.9-94.3%`) | `94.2%` (`552`) | **`6.4%`** | `32` (`5.4%`) | `84.4%` *(14 cats)* |
+| **Strategy 05-Vision** (`03D -> 04A + Vision VLM + Subfolders`) | **Native 14-cat** | **`83.7%`** | **`92.7%`** (`90.3-94.5%`) | **`94.6%`** (`552`) | **`6.4%`** | **`30` (`5.1%`)** | `84.5%` *(14 cats)* |
 
-See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/02c_purpose_first_ml_analysis.md`](docs/02c_purpose_first_ml_analysis.md), [`docs/03_dense_embeddings_analysis.md`](docs/03_dense_embeddings_analysis.md), and [`docs/04_local_llm_analysis.md`](docs/04_local_llm_analysis.md) for the full group, source, flag, and error breakdowns across Strategies 01?04.
+See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/02c_purpose_first_ml_analysis.md`](docs/02c_purpose_first_ml_analysis.md), [`docs/03_dense_embeddings_analysis.md`](docs/03_dense_embeddings_analysis.md), [`docs/04_local_llm_analysis.md`](docs/04_local_llm_analysis.md), and [`docs/05_hybrid_cascade_analysis.md`](docs/05_hybrid_cascade_analysis.md) for the full group, source, flag, and error breakdowns across Strategies 01?04.
 
 ---
 
