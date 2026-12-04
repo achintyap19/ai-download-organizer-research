@@ -146,7 +146,7 @@ def render_html() -> str:
     <div id="progressBox" style="display:{"block" if is_scanning else "none"};background:#1e293b;border:1px solid #3b82f6;border-radius:10px;padding:16px;margin-bottom:20px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:14px;">
         <strong id="progPhase" style="color:#60a5fa;">Initializing scan...</strong>
-        <span id="progStats" style="color:#e2e8f0;font-weight:600;">0 / 0 files &bull; 0.00 MB / 0.00 MB</span>
+        <span id="progStats" style="color:#e2e8f0;font-weight:600;">{SCAN_STATE["scanned_files"]} / {SCAN_STATE["total_files"]} files &bull; {_fmt_size(int(SCAN_STATE["scanned_bytes"]))} / {_fmt_size(int(SCAN_STATE["total_bytes"]))}</span>
       </div>
       <div style="width:100%;height:14px;background:#0f172a;border-radius:999px;overflow:hidden;border:1px solid #334155;">
         <div id="progBar" style="width:0%;height:100%;background:linear-gradient(90deg,#2563eb,#38bdf8);transition:width 0.2s ease;"></div>
@@ -349,6 +349,16 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
             TARGET_FOLDER = folder
             ENGINE.clf.use_vision_for_sparse_images = "vision" in form
             ENGINE.fast_only = "fast_only" in form
+            try:
+                stats = ENGINE.measure_folder(Path(folder))
+            except Exception as exc:
+                self._redirect(f"Folder error: {exc}")
+                return
+            if stats["total_files"] == 0:
+                org_dir = Path(folder) / "Organized"
+                hint = " (Files were already moved into Organized/ ? click Undo Last Move or pick another folder.)" if org_dir.exists() else ""
+                self._redirect(f"0 top-level files found in '{folder}'.{hint}")
+                return
             with SCAN_LOCK:
                 if SCAN_STATE["running"]:
                     self._redirect()
@@ -358,14 +368,15 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
                         "running": True,
                         "done": False,
                         "error": "",
-                        "phase": "Counting files & folder size...",
+                        "phase": "Starting scan...",
                         "current_file": "",
                         "scanned_files": 0,
-                        "total_files": 0,
+                        "total_files": stats["total_files"],
                         "scanned_bytes": 0,
-                        "total_bytes": 0,
+                        "total_bytes": stats["total_bytes"],
                     }
                 )
+            print(f"[WebUI] Starting scan of {stats['total_files']} files ({_fmt_size(stats['total_bytes'])}) in {folder}", flush=True)
             threading.Thread(target=_run_scan_worker, args=(folder,), daemon=True).start()
             self._redirect()
 
