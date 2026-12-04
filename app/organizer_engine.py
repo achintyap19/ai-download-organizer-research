@@ -2,7 +2,6 @@
 
 import os
 
-# Enforce strict offline mode before importing transformers / sentence-transformers
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
@@ -20,7 +19,7 @@ for p in (REPO_ROOT, REPO_ROOT / "strategies" / "05_hybrid_cascade"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from shared.scanner import scan_directory
+import shared.scanner as scanner_mod
 from cascade_classifier import (
     DEFAULT_SUBCATEGORY,
     HybridCascadeClassifier,
@@ -58,19 +57,37 @@ class LocalFileOrganizerEngine:
         self._records_by_path: Dict[str, object] = {}
 
     @staticmethod
-    def measure_folder(target_dir: Path) -> Dict[str, int]:
-        """Fast stat-only pass to get total top-level file count and byte size before heavy scanning."""
+    def list_top_level_files(target_dir: Path) -> List[Path]:
         target_dir = target_dir.resolve()
         if not target_dir.exists() or not target_dir.is_dir():
             raise FileNotFoundError(f"Folder does not exist: {target_dir}")
-        total_files = 0
-        total_bytes = 0
+        files: List[Path] = []
         with os.scandir(target_dir) as it:
             for entry in it:
                 if entry.is_file(follow_symlinks=False) and not entry.name.startswith("."):
-                    total_files += 1
-                    total_bytes += entry.stat(follow_symlinks=False).st_size
-        return {"total_files": total_files, "total_bytes": total_bytes}
+                    files.append(Path(entry.path))
+        files.sort(key=lambda p: p.name.lower())
+        return files
+
+    @classmethod
+    def measure_folder(cls, target_dir: Path) -> Dict[str, int]:
+        files = cls.list_top_level_files(target_dir)
+        total_bytes = sum(f.stat().st_size for f in files)
+        return {"total_files": len(files), "total_bytes": total_bytes}
+
+    @staticmethod
+    def _scan_single_file(file_path: Path):
+        if hasattr(scanner_mod, "scan_file"):
+            return scanner_mod.scan_file(file_path)
+        if hasattr(scanner_mod, "_scan_file"):
+            return scanner_mod._scan_file(file_path)
+        # Fallback: scan parent directory filtered to this file
+        recs = scanner_mod.scan_directory(file_path.parent)
+        resolved = file_path.resolve()
+        for r in recs:
+            if Path(r.path).resolve() == resolved:
+                return r
+        raise RuntimeError(f"Could not scan file: {file_path}")
 
     def scan_and_plan(
         self,
@@ -78,37 +95,40 @@ class LocalFileOrganizerEngine:
         progress_cb: Optional[Callable[[int, int, int, int, str, str], None]] = None,
     ) -> List[PlannedItem]:
         target_dir = target_dir.resolve()
-        stats = self.measure_folder(target_dir)
-        total_files = stats["total_files"]
-        total_bytes = stats["total_bytes"]
+        files = self.list_top_level_files(target_dir)
+        sizes = [f.stat().st_size for f in files]
+        total_files = len(files)
+        total_bytes = sum(sizes)
 
-        if progress_cb:
-            progress_cb(0, total_files, 0, total_bytes, "Extracting text & metadata...", "")
+        # Stage A (0% -> 50% of bar): Extract text, metadata, and SHA-256 per file
+        records = []
+        extracted_bytes = 0
+        for idx, (fp, f_size) in enumerate(zip(files, sizes)):
+            if progress_cb:
+                progress_cb(idx, total_files, extracted_bytes // 2, total_bytes, "Reading & extracting text", fp.name)
+            rec = self._scan_single_file(fp)
+            records.append(rec)
+            extracted_bytes += f_size
+            if progress_cb:
+                progress_cb(idx + 1, total_files, extracted_bytes // 2, total_bytes, "Reading & extracting text", fp.name)
 
-        # Scan top-level files in target_dir
-        records = [
-            r for r in scan_directory(target_dir)
-            if Path(r.path).resolve().parent == target_dir and not r.name.startswith(".")
-        ]
         self._records_by_path = {str(Path(r.path).resolve()): r for r in records}
 
-        # Classify per file so progress bar and MB/GB counter advance in real time
+        # Stage B (50% -> 100% of bar): Classify per file via Rules + e5-small + Ollama LLM/VLM
         results = []
-        processed_bytes = 0
-        for idx, rec in enumerate(records):
-            f_size = int(getattr(rec, "size_bytes", 0) or 0)
+        classified_bytes = 0
+        half_bytes = total_bytes // 2
+        for idx, (rec, f_size) in enumerate(zip(records, sizes)):
             if progress_cb:
-                progress_cb(idx, len(records), processed_bytes, total_bytes, "Classifying", rec.name)
-
-            if self.fast_only:
-                res = self.clf.fast_clf.classify(rec)
-            else:
-                res = self.clf.classify(rec)
+                progress_cb(idx, total_files, half_bytes + (classified_bytes // 2), total_bytes, "Classifying", rec.name)
+            res = self.clf.fast_clf.classify(rec) if self.fast_only else self.clf.classify(rec)
             results.append(res)
-
-            processed_bytes += f_size
+            classified_bytes += f_size
             if progress_cb:
-                progress_cb(idx + 1, len(records), processed_bytes, total_bytes, "Classifying", rec.name)
+                progress_cb(idx + 1, total_files, half_bytes + (classified_bytes // 2), total_bytes, "Classifying", rec.name)
+
+        if progress_cb:
+            progress_cb(total_files, total_files, total_bytes, total_bytes, "Done", "")
 
         plan: List[PlannedItem] = []
         for idx, (rec, res) in enumerate(zip(records, results)):
@@ -149,8 +169,7 @@ class LocalFileOrganizerEngine:
 
         rec = self._records_by_path.get(target.source_path)
         if rec is None:
-            scanned = scan_directory(Path(target.source_path).parent)
-            rec = next((r for r in scanned if str(Path(r.path).resolve()) == target.source_path), None)
+            rec = self._scan_single_file(Path(target.source_path))
 
         subcat = new_subcategory or (
             predict_taxonomy_subcategory(new_category, rec)

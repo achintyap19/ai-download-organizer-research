@@ -285,7 +285,7 @@ def render_html() -> str:
     if (activeScan) {{
       const timer = setInterval(async () => {{
         try {{
-          const r = await fetch('/progress');
+          const r = await fetch('/progress?t=' + Date.now());
           const d = await r.json();
           const pct = d.total_bytes > 0
             ? Math.min(100, Math.round((d.scanned_bytes / d.total_bytes) * 100))
