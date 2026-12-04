@@ -49,7 +49,8 @@ class PlannedItem:
 class LocalFileOrganizerEngine:
     """Offline-first file organizer using local rules, embeddings, Ollama SLM/VLM, and correction memory."""
 
-    def __init__(self, use_vision: bool = False, conf_threshold: float = 0.62):
+    def __init__(self, use_vision: bool = False, conf_threshold: float = 0.62, fast_only: bool = False):
+        self.fast_only = fast_only
         self.clf = HybridCascadeClassifier(
             escalate_conf_threshold=conf_threshold,
             escalate_semantic_cats=True,
@@ -63,12 +64,18 @@ class LocalFileOrganizerEngine:
             raise FileNotFoundError(f"Folder does not exist: {target_dir}")
 
         # Scan top-level files in target_dir (ignores already-created Organized/ folder)
+        print(f"[Organizer] Scanning files in {target_dir} ...", flush=True)
         records = [
             r for r in scan_directory(target_dir)
             if Path(r.path).resolve().parent == target_dir and not r.name.startswith(".")
         ]
+        print(f"[Organizer] Extracted metadata/text for {len(records)} files. Running classifier...", flush=True)
         self._records_by_path = {str(Path(r.path).resolve()): r for r in records}
-        results = self.clf.classify_batch(records)
+        if self.fast_only:
+            results = self.clf.fast_clf.classify_batch(records)
+        else:
+            results = self.clf.classify_batch(records)
+        print(f"[Organizer] Classification finished for {len(results)} files.", flush=True)
 
         plan: List[PlannedItem] = []
         for idx, (rec, res) in enumerate(zip(records, results)):

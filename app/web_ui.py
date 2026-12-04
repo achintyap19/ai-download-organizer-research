@@ -154,7 +154,10 @@ def render_html() -> str:
       <label style="display:flex;align-items:center;gap:5px;font-size:13px;color:#cbd5e1;cursor:pointer;">
         <input type="checkbox" name="vision" value="1" {"checked" if ENGINE.clf.use_vision_for_sparse_images else ""} /> Vision VLM on sparse images
       </label>
-      <button type="submit" style="padding:8px 18px;background:#3b82f6;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">Scan &amp; Preview</button>
+      <label style="display:flex;align-items:center;gap:5px;font-size:13px;color:#cbd5e1;cursor:pointer;">
+        <input type="checkbox" name="fast_only" value="1" {"checked" if ENGINE.fast_only else ""} /> Fast Mode (Skip LLM, &lt;1s)
+      </label>
+      <button type="submit" onclick="this.innerText='Scanning...';this.style.opacity='0.7';" style="padding:8px 18px;background:#3b82f6;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">Scan &amp; Preview</button>
     </form>
 
     <div style="display:flex;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid #334155;align-items:center;flex-wrap:wrap;">
@@ -207,6 +210,7 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
             folder = form.get("folder", [TARGET_FOLDER])[0].strip()
             TARGET_FOLDER = folder
             ENGINE.clf.use_vision_for_sparse_images = "vision" in form
+            ENGINE.fast_only = "fast_only" in form
             try:
                 CURRENT_PLAN = ENGINE.scan_and_plan(Path(folder))
                 g = ENGINE.group_plan(CURRENT_PLAN)
