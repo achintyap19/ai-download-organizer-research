@@ -29,27 +29,27 @@ def _render_item_row(item: PlannedItem, is_review: bool = False) -> str:
         for c in sorted(VALID_CATEGORIES)
     )
     badge = (
-        '<span style="background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;">Needs Review</span>'
+        '<span style="background:#451a03;color:#fbbf24;border:1px solid #92400e;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;">Needs Review</span>'
         if is_review
         else (
-            '<span style="background:#dbeafe;color:#1e40af;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;">User Fixed</span>'
+            '<span style="background:#172554;color:#60a5fa;border:1px solid #1d4ed8;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;">User Fixed</span>'
             if item.user_overridden
-            else '<span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;">Ready</span>'
+            else '<span style="background:#052e16;color:#4ade80;border:1px solid #166534;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;">Ready</span>'
         )
     )
     return f"""
     <tr>
-      <td style="padding:9px 12px;border-bottom:1px solid #e5e7eb;font-weight:500;">{html.escape(item.filename)}</td>
-      <td style="padding:9px 12px;border-bottom:1px solid #e5e7eb;color:#6b7280;font-size:13px;">{_fmt_size(item.size_bytes)}</td>
-      <td style="padding:9px 12px;border-bottom:1px solid #e5e7eb;"><code>Organized/{html.escape(item.category)}/{html.escape(item.subcategory)}/</code></td>
-      <td style="padding:9px 12px;border-bottom:1px solid #e5e7eb;">{item.confidence:.2f}</td>
-      <td style="padding:9px 12px;border-bottom:1px solid #e5e7eb;">{badge}</td>
-      <td style="padding:9px 12px;border-bottom:1px solid #e5e7eb;font-size:12px;color:#6b7280;">{html.escape(item.matched_by)}</td>
-      <td style="padding:9px 12px;border-bottom:1px solid #e5e7eb;">
+      <td style="padding:9px 12px;border-bottom:1px solid #334155;font-weight:500;color:#f1f5f9;">{html.escape(item.filename)}</td>
+      <td style="padding:9px 12px;border-bottom:1px solid #334155;color:#94a3b8;font-size:13px;">{_fmt_size(item.size_bytes)}</td>
+      <td style="padding:9px 12px;border-bottom:1px solid #334155;"><code style="background:#0f172a;color:#38bdf8;padding:2px 6px;border-radius:4px;font-size:13px;">Organized/{html.escape(item.category)}/{html.escape(item.subcategory)}/</code></td>
+      <td style="padding:9px 12px;border-bottom:1px solid #334155;color:#e2e8f0;">{item.confidence:.2f}</td>
+      <td style="padding:9px 12px;border-bottom:1px solid #334155;">{badge}</td>
+      <td style="padding:9px 12px;border-bottom:1px solid #334155;font-size:12px;color:#94a3b8;">{html.escape(item.matched_by)}</td>
+      <td style="padding:9px 12px;border-bottom:1px solid #334155;">
         <form method="POST" action="/override" style="display:flex;gap:6px;margin:0;">
           <input type="hidden" name="item_id" value="{item.item_id}" />
-          <select name="category" style="padding:4px 6px;border:1px solid #d1d5db;border-radius:4px;font-size:13px;">{cat_opts}</select>
-          <button type="submit" style="padding:4px 10px;background:#2563eb;color:white;border:none;border-radius:4px;cursor:pointer;font-size:13px;">Apply &amp; Learn</button>
+          <select name="category" style="padding:4px 6px;background:#0f172a;color:#f1f5f9;border:1px solid #475569;border-radius:4px;font-size:13px;">{cat_opts}</select>
+          <button type="submit" style="padding:4px 10px;background:#2563eb;color:white;border:none;border-radius:4px;cursor:pointer;font-size:13px;font-weight:500;">Apply &amp; Learn</button>
         </form>
       </td>
     </tr>
@@ -65,23 +65,22 @@ def render_html() -> str:
     mem_count = len(ENGINE.clf.correction_mem.entries)
 
     banner = (
-        f'<div style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-weight:500;">{html.escape(STATUS_BANNER)}</div>'
+        f'<div style="background:#172554;border:1px solid #1d4ed8;color:#93c5fd;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-weight:500;">{html.escape(STATUS_BANNER)}</div>'
         if STATUS_BANNER
         else ""
     )
 
-    # Separate Uncertain / Review List section
     review_section = ""
     if review_items:
         r_rows = "".join(_render_item_row(x, is_review=True) for x in review_items)
         review_section = f"""
-        <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;margin-bottom:24px;overflow:hidden;">
-          <div style="padding:12px 16px;background:#fef3c7;border-bottom:1px solid #fcd34d;display:flex;justify-content:space-between;align-items:center;">
-            <strong style="color:#92400e;">Uncertain / Review Queue ({review_count} files — held back from automatic move)</strong>
-            <span style="font-size:12px;color:#92400e;">Assign a category to move &amp; save to Correction Memory</span>
+        <div style="background:#1e293b;border:1px solid #b45309;border-radius:10px;margin-bottom:24px;overflow:hidden;">
+          <div style="padding:12px 16px;background:#451a03;border-bottom:1px solid #b45309;display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:#fbbf24;">Uncertain / Review Queue ({review_count} files — held back from automatic move)</strong>
+            <span style="font-size:12px;color:#fcd34d;">Assign a category to move &amp; save to Correction Memory</span>
           </div>
           <table style="width:100%;border-collapse:collapse;text-align:left;font-size:14px;">
-            <thead style="background:#fef9c3;">
+            <thead style="background:#0f172a;color:#cbd5e1;font-size:12px;">
               <tr>
                 <th style="padding:8px 12px;">File</th>
                 <th style="padding:8px 12px;">Size</th>
@@ -97,19 +96,18 @@ def render_html() -> str:
         </div>
         """
 
-    # Grouped by Category sections
     cat_sections = []
     for cat, items in ready_by_cat.items():
         rows = "".join(_render_item_row(x, is_review=False) for x in items)
         cat_sections.append(
             f"""
-            <div style="background:white;border:1px solid #e5e7eb;border-radius:10px;margin-bottom:16px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,0.04);">
-              <div style="padding:10px 16px;background:#f3f4f6;border-bottom:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;">
-                <strong style="font-size:15px;">{html.escape(cat)}</strong>
-                <span style="background:#e5e7eb;color:#374151;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;">{len(items)} file(s)</span>
+            <div style="background:#1e293b;border:1px solid #334155;border-radius:10px;margin-bottom:16px;overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,0.25);">
+              <div style="padding:10px 16px;background:#0f172a;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;">
+                <strong style="font-size:15px;color:#f8fafc;">{html.escape(cat)}</strong>
+                <span style="background:#334155;color:#e2e8f0;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;">{len(items)} file(s)</span>
               </div>
               <table style="width:100%;border-collapse:collapse;text-align:left;font-size:14px;">
-                <thead style="background:#f9fafb;color:#4b5563;font-size:12px;">
+                <thead style="background:#162032;color:#94a3b8;font-size:12px;">
                   <tr>
                     <th style="padding:8px 12px;">File</th>
                     <th style="padding:8px 12px;">Size</th>
@@ -127,41 +125,41 @@ def render_html() -> str:
         )
 
     empty_state = (
-        '<div style="background:white;border:1px dashed #d1d5db;border-radius:10px;padding:36px;text-align:center;color:#6b7280;">Enter a local folder path above and click <strong>Scan &amp; Preview</strong> to inspect files offline.</div>'
+        '<div style="background:#1e293b;border:1px dashed #475569;border-radius:10px;padding:36px;text-align:center;color:#94a3b8;">Enter a local folder path above and click <strong style="color:#f1f5f9;">Scan &amp; Preview</strong> to inspect files offline.</div>'
         if not CURRENT_PLAN
         else ""
     )
 
     return f"""<!DOCTYPE html>
-<html>
+<html style="color-scheme:dark;">
 <head>
   <meta charset="utf-8" />
   <title>Local AI File Organizer (v1 — 100% Offline)</title>
 </head>
-<body style="font-family:system-ui,-apple-system,sans-serif;max-width:1260px;margin:28px auto;padding:0 20px;color:#111827;background:#f8fafc;">
+<body style="font-family:system-ui,-apple-system,sans-serif;max-width:1260px;margin:28px auto;padding:0 20px;color:#f1f5f9;background:#0f172a;">
   <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;margin-bottom:8px;">
-    <h1 style="margin:0;font-size:24px;">Local AI File Organizer <span style="font-size:13px;background:#dcfce7;color:#166534;padding:3px 10px;border-radius:999px;vertical-align:middle;">100% Offline</span></h1>
-    <div style="font-size:13px;color:#4b5563;">Correction Memory: <strong>{mem_count}</strong> learned examples</div>
+    <h1 style="margin:0;font-size:24px;color:#f8fafc;">Local AI File Organizer <span style="font-size:13px;background:#052e16;color:#4ade80;border:1px solid #166534;padding:3px 10px;border-radius:999px;vertical-align:middle;">100% Offline</span></h1>
+    <div style="font-size:13px;color:#94a3b8;">Correction Memory: <strong style="color:#f8fafc;">{mem_count}</strong> learned examples</div>
   </div>
-  <p style="color:#4b5563;margin-top:0;margin-bottom:18px;font-size:14px;">
-    Hybrid Cascade: Local Rules + <code>multilingual-e5-small</code> &rarr; Local Ollama <code>qwen3.5:4b</code> (+ optional Vision VLM)
+  <p style="color:#94a3b8;margin-top:0;margin-bottom:18px;font-size:14px;">
+    Hybrid Cascade: Local Rules + <code style="background:#1e293b;color:#38bdf8;padding:2px 6px;border-radius:4px;">multilingual-e5-small</code> &rarr; Local Ollama <code style="background:#1e293b;color:#38bdf8;padding:2px 6px;border-radius:4px;">qwen3.5:4b</code> (+ optional Vision VLM)
   </p>
 
   {banner}
 
-  <div style="background:white;padding:16px;border-radius:10px;border:1px solid #e5e7eb;box-shadow:0 1px 3px rgba(0,0,0,0.06);margin-bottom:20px;">
+  <div style="background:#1e293b;padding:16px;border-radius:10px;border:1px solid #334155;box-shadow:0 2px 6px rgba(0,0,0,0.25);margin-bottom:20px;">
     <form method="POST" action="/scan" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-      <label style="font-weight:600;font-size:14px;">Folder:</label>
-      <input type="text" name="folder" value="{html.escape(TARGET_FOLDER)}" style="flex:1;min-width:360px;padding:8px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;" />
-      <label style="display:flex;align-items:center;gap:5px;font-size:13px;color:#374151;cursor:pointer;">
+      <label style="font-weight:600;font-size:14px;color:#e2e8f0;">Folder:</label>
+      <input type="text" name="folder" value="{html.escape(TARGET_FOLDER)}" style="flex:1;min-width:360px;padding:8px 12px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:6px;font-size:14px;" />
+      <label style="display:flex;align-items:center;gap:5px;font-size:13px;color:#cbd5e1;cursor:pointer;">
         <input type="checkbox" name="vision" value="1" {"checked" if ENGINE.clf.use_vision_for_sparse_images else ""} /> Vision VLM on sparse images
       </label>
-      <button type="submit" style="padding:8px 18px;background:#111827;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">Scan &amp; Preview</button>
+      <button type="submit" style="padding:8px 18px;background:#3b82f6;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">Scan &amp; Preview</button>
     </form>
 
-    <div style="display:flex;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid #f3f4f6;align-items:center;flex-wrap:wrap;">
+    <div style="display:flex;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid #334155;align-items:center;flex-wrap:wrap;">
       <form method="POST" action="/confirm_move" style="margin:0;" onsubmit="return confirm('Move {ready_count} ready file(s) into Organized/<Category>/<Subcategory>/?');">
-        <button type="submit" {"disabled" if ready_count == 0 else ""} style="padding:8px 18px;background:{"#16a34a" if ready_count > 0 else "#9ca3af"};color:white;border:none;border-radius:6px;cursor:{"pointer" if ready_count > 0 else "not-allowed"};font-weight:600;font-size:14px;">
+        <button type="submit" {"disabled" if ready_count == 0 else ""} style="padding:8px 18px;background:{"#16a34a" if ready_count > 0 else "#334155"};color:{"white" if ready_count > 0 else "#64748b"};border:none;border-radius:6px;cursor:{"pointer" if ready_count > 0 else "not-allowed"};font-weight:600;font-size:14px;">
           Confirm &amp; Move Ready Files ({ready_count})
         </button>
       </form>
@@ -170,7 +168,7 @@ def render_html() -> str:
           Undo Last Move
         </button>
       </form>
-      <span style="font-size:13px;color:#6b7280;">Ready: <strong>{ready_count}</strong> | Needs Review (held back): <strong>{review_count}</strong></span>
+      <span style="font-size:13px;color:#94a3b8;">Ready: <strong style="color:#4ade80;">{ready_count}</strong> | Needs Review (held back): <strong style="color:#fbbf24;">{review_count}</strong></span>
     </div>
   </div>
 
@@ -185,7 +183,7 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:
         return
 
-    def _redirect(self, msg: str) -> None:
+    def _redirect(self, msg: str = "") -> None:
         global STATUS_BANNER
         STATUS_BANNER = msg
         self.send_response(303)
@@ -251,7 +249,7 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
 def main() -> None:
     host, port = "127.0.0.1", 8501
     server = HTTPServer((host, port), OrganizerHTTPHandler)
-    print(f"Local AI File Organizer (v1 Offline) running at http://{host}:{port}")
+    print(f"Local AI File Organizer (v1 Offline Dark Mode) running at http://{host}:{port}")
     print("Press Ctrl+C to stop.")
     server.serve_forever()
 
