@@ -51,7 +51,7 @@ def _run_scan_worker(folder_str: str) -> None:
                     "running": True,
                     "done": False,
                     "error": "",
-                    "phase": "Extracting text & metadata...",
+                    "phase": "Reading & extracting text...",
                     "current_file": "",
                     "scanned_files": 0,
                     "total_files": stats["total_files"],
@@ -61,6 +61,8 @@ def _run_scan_worker(folder_str: str) -> None:
             )
 
         def on_progress(s_files: int, t_files: int, s_bytes: int, t_bytes: int, phase: str, fname: str) -> None:
+            if fname:
+                print(f"[{phase}] {s_files}/{t_files} ({_fmt_size(s_bytes)} / {_fmt_size(t_bytes)}) - {fname}", flush=True)
             with SCAN_LOCK:
                 SCAN_STATE.update(
                     {
@@ -135,6 +137,10 @@ def render_html() -> str:
 
     with SCAN_LOCK:
         is_scanning = bool(SCAN_STATE["running"])
+        s_files = int(SCAN_STATE["scanned_files"])
+        t_files = int(SCAN_STATE["total_files"])
+        s_bytes = int(SCAN_STATE["scanned_bytes"])
+        t_bytes = int(SCAN_STATE["total_bytes"])
 
     banner = (
         f'<div style="background:#172554;border:1px solid #1d4ed8;color:#93c5fd;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-weight:500;">{html.escape(STATUS_BANNER)}</div>'
@@ -146,7 +152,7 @@ def render_html() -> str:
     <div id="progressBox" style="display:{"block" if is_scanning else "none"};background:#1e293b;border:1px solid #3b82f6;border-radius:10px;padding:16px;margin-bottom:20px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:14px;">
         <strong id="progPhase" style="color:#60a5fa;">Initializing scan...</strong>
-        <span id="progStats" style="color:#e2e8f0;font-weight:600;">{SCAN_STATE["scanned_files"]} / {SCAN_STATE["total_files"]} files &bull; {_fmt_size(int(SCAN_STATE["scanned_bytes"]))} / {_fmt_size(int(SCAN_STATE["total_bytes"]))}</span>
+        <span id="progStats" style="color:#e2e8f0;font-weight:600;">{s_files} / {t_files} files &bull; {_fmt_size(s_bytes)} / {_fmt_size(t_bytes)}</span>
       </div>
       <div style="width:100%;height:14px;background:#0f172a;border-radius:999px;overflow:hidden;border:1px solid #334155;">
         <div id="progBar" style="width:0%;height:100%;background:linear-gradient(90deg,#2563eb,#38bdf8);transition:width 0.2s ease;"></div>
@@ -239,7 +245,7 @@ def render_html() -> str:
   {progress_box}
 
   <div style="background:#1e293b;padding:16px;border-radius:10px;border:1px solid #334155;box-shadow:0 2px 6px rgba(0,0,0,0.25);margin-bottom:20px;">
-    <form method="POST" action="/scan" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+    <form id="scanForm" method="POST" action="/scan" onsubmit="startAsyncScan(event)" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
       <label style="font-weight:600;font-size:14px;color:#e2e8f0;">Folder:</label>
       <input type="text" name="folder" value="{html.escape(TARGET_FOLDER)}" style="flex:1;min-width:340px;padding:8px 12px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:6px;font-size:14px;" />
       <label style="display:flex;align-items:center;gap:5px;font-size:13px;color:#cbd5e1;cursor:pointer;">
@@ -248,7 +254,7 @@ def render_html() -> str:
       <label style="display:flex;align-items:center;gap:5px;font-size:13px;color:#cbd5e1;cursor:pointer;">
         <input type="checkbox" name="fast_only" value="1" {"checked" if ENGINE.fast_only else ""} /> Fast Mode (Skip LLM, &lt;1s)
       </label>
-      <button type="submit" {"disabled" if is_scanning else ""} style="padding:8px 18px;background:#3b82f6;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">{"Scanning..." if is_scanning else "Scan & Preview"}</button>
+      <button id="scanBtn" type="submit" {"disabled" if is_scanning else ""} style="padding:8px 18px;background:#3b82f6;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">{"Scanning..." if is_scanning else "Scan & Preview"}</button>
     </form>
 
     <div style="display:flex;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid #334155;align-items:center;flex-wrap:wrap;">
@@ -275,17 +281,22 @@ def render_html() -> str:
   {empty_state}
 
   <script>
+    let pollTimer = null;
     function fmtBytes(b) {{
       if (b < 1024) return b + " B";
       if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
       if (b < 1073741824) return (b / 1048576).toFixed(2) + " MB";
       return (b / 1073741824).toFixed(2) + " GB";
     }}
-    const activeScan = {"true" if is_scanning else "false"};
-    if (activeScan) {{
-      const timer = setInterval(async () => {{
+
+    function startPolling() {{
+      document.getElementById('progressBox').style.display = 'block';
+      document.getElementById('scanBtn').disabled = true;
+      document.getElementById('scanBtn').innerText = 'Scanning...';
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(async () => {{
         try {{
-          const r = await fetch('/progress?t=' + Date.now());
+          const r = await fetch('/progress?t=' + Date.now(), {{cache: 'no-store'}});
           const d = await r.json();
           const pct = d.total_bytes > 0
             ? Math.min(100, Math.round((d.scanned_bytes / d.total_bytes) * 100))
@@ -294,15 +305,31 @@ def render_html() -> str:
           document.getElementById('progPct').innerText = pct + '%';
           document.getElementById('progPhase').innerText = d.phase || 'Scanning...';
           document.getElementById('progStats').innerText =
-            `${{d.scanned_files}} / ${{d.total_files}} files \u2022 ${{fmtBytes(d.scanned_bytes)}} / ${{fmtBytes(d.total_bytes)}}`;
-          document.getElementById('progFile').innerText = d.current_file ? ('Current: ' + d.current_file) : 'Reading files...';
-          if (!d.running) {{
-            clearInterval(timer);
+            d.scanned_files + ' / ' + d.total_files + ' files \u2022 ' + fmtBytes(d.scanned_bytes) + ' / ' + fmtBytes(d.total_bytes);
+          document.getElementById('progFile').innerText = d.current_file ? ('Current: ' + d.current_file) : 'Processing...';
+          if (!d.running && d.done) {{
+            clearInterval(pollTimer);
             window.location.href = '/';
           }}
         }} catch (e) {{}}
       }}, 250);
     }}
+
+    async function startAsyncScan(ev) {{
+      ev.preventDefault();
+      const formEl = document.getElementById('scanForm');
+      const body = new URLSearchParams(new FormData(formEl));
+      document.getElementById('progPhase').innerText = 'Starting scan...';
+      startPolling();
+      await fetch('/scan', {{
+        method: 'POST',
+        headers: {{'Content-Type': 'application/x-www-form-urlencoded'}},
+        body: body.toString()
+      }});
+    }}
+
+    const activeScan = {"true" if is_scanning else "false"};
+    if (activeScan) {{ startPolling(); }}
   </script>
 </body>
 </html>"""
@@ -321,7 +348,7 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
-        if self.path == "/progress":
+        if self.path.startswith("/progress"):
             with SCAN_LOCK:
                 payload = json.dumps(SCAN_STATE).encode("utf-8")
             self.send_response(200)
@@ -335,6 +362,7 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
         body = render_html().encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -356,7 +384,7 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
                 return
             if stats["total_files"] == 0:
                 org_dir = Path(folder) / "Organized"
-                hint = " (Files were already moved into Organized/ ? click Undo Last Move or pick another folder.)" if org_dir.exists() else ""
+                hint = " (Files were already moved into Organized/ — click Undo Last Move or pick another folder.)" if org_dir.exists() else ""
                 self._redirect(f"0 top-level files found in '{folder}'.{hint}")
                 return
             with SCAN_LOCK:
