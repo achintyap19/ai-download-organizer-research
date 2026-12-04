@@ -106,7 +106,7 @@ def main() -> None:
         corr_indices = set(wrong_indices[:4])
 
         for idx in corr_indices:
-            vec = clf.fast_clf._embed_record(recs[idx])
+            vec = clf.embed_record(recs[idx])
             clf.correction_mem.record_correction(
                 recs[idx],
                 vec,

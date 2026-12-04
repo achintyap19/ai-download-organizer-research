@@ -419,12 +419,25 @@ class HybridCascadeClassifier(BaseClassifier):
             return f"semantic_boundary:{fast_res.category}"
         return None
 
+    def embed_record(self, record: FileRecord) -> np.ndarray:
+        text_repr = f"passage: {record.name} | {(record.extracted_text or '')[:1000]}"
+        for attr in ("model", "encoder", "embedder", "st_model"):
+            enc = getattr(self.fast_clf, attr, None)
+            if enc is not None and hasattr(enc, "encode"):
+                vec = enc.encode([text_repr], normalize_embeddings=True)[0]
+                return np.asarray(vec, dtype=np.float32)
+        if not hasattr(self, "_fallback_encoder"):
+            from sentence_transformers import SentenceTransformer
+            self._fallback_encoder = SentenceTransformer("intfloat/multilingual-e5-small")
+        vec = self._fallback_encoder.encode([text_repr], normalize_embeddings=True)[0]
+        return np.asarray(vec, dtype=np.float32)
+
     def _route_record(self, record: FileRecord, fast_res: ClassificationResult) -> ClassificationResult:
         self._file_key_hash(record)
 
         # Stage 0: Non-parametric User Correction Memory
         if self.correction_mem.entries:
-            vec = self.fast_clf._embed_record(record)
+            vec = self.embed_record(record)
             hit = self.correction_mem.query(record, vec)
             if hit is not None:
                 self.correction_hits += 1
