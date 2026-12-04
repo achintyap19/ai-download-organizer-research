@@ -10,10 +10,10 @@ import json
 import shutil
 import sys
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 for p in (REPO_ROOT, REPO_ROOT / "strategies" / "05_hybrid_cascade"):
@@ -24,7 +24,6 @@ from shared.scanner import scan_directory
 from cascade_classifier import (
     DEFAULT_SUBCATEGORY,
     HybridCascadeClassifier,
-    TAXONOMY_SUBCATEGORY_RULES,
     VALID_CATEGORIES,
     predict_taxonomy_subcategory,
 )
@@ -58,24 +57,58 @@ class LocalFileOrganizerEngine:
         )
         self._records_by_path: Dict[str, object] = {}
 
-    def scan_and_plan(self, target_dir: Path) -> List[PlannedItem]:
+    @staticmethod
+    def measure_folder(target_dir: Path) -> Dict[str, int]:
+        """Fast stat-only pass to get total top-level file count and byte size before heavy scanning."""
         target_dir = target_dir.resolve()
         if not target_dir.exists() or not target_dir.is_dir():
             raise FileNotFoundError(f"Folder does not exist: {target_dir}")
+        total_files = 0
+        total_bytes = 0
+        with os.scandir(target_dir) as it:
+            for entry in it:
+                if entry.is_file(follow_symlinks=False) and not entry.name.startswith("."):
+                    total_files += 1
+                    total_bytes += entry.stat(follow_symlinks=False).st_size
+        return {"total_files": total_files, "total_bytes": total_bytes}
 
-        # Scan top-level files in target_dir (ignores already-created Organized/ folder)
-        print(f"[Organizer] Scanning files in {target_dir} ...", flush=True)
+    def scan_and_plan(
+        self,
+        target_dir: Path,
+        progress_cb: Optional[Callable[[int, int, int, int, str, str], None]] = None,
+    ) -> List[PlannedItem]:
+        target_dir = target_dir.resolve()
+        stats = self.measure_folder(target_dir)
+        total_files = stats["total_files"]
+        total_bytes = stats["total_bytes"]
+
+        if progress_cb:
+            progress_cb(0, total_files, 0, total_bytes, "Extracting text & metadata...", "")
+
+        # Scan top-level files in target_dir
         records = [
             r for r in scan_directory(target_dir)
             if Path(r.path).resolve().parent == target_dir and not r.name.startswith(".")
         ]
-        print(f"[Organizer] Extracted metadata/text for {len(records)} files. Running classifier...", flush=True)
         self._records_by_path = {str(Path(r.path).resolve()): r for r in records}
-        if self.fast_only:
-            results = self.clf.fast_clf.classify_batch(records)
-        else:
-            results = self.clf.classify_batch(records)
-        print(f"[Organizer] Classification finished for {len(results)} files.", flush=True)
+
+        # Classify per file so progress bar and MB/GB counter advance in real time
+        results = []
+        processed_bytes = 0
+        for idx, rec in enumerate(records):
+            f_size = int(getattr(rec, "size_bytes", 0) or 0)
+            if progress_cb:
+                progress_cb(idx, len(records), processed_bytes, total_bytes, "Classifying", rec.name)
+
+            if self.fast_only:
+                res = self.clf.fast_clf.classify(rec)
+            else:
+                res = self.clf.classify(rec)
+            results.append(res)
+
+            processed_bytes += f_size
+            if progress_cb:
+                progress_cb(idx + 1, len(records), processed_bytes, total_bytes, "Classifying", rec.name)
 
         plan: List[PlannedItem] = []
         for idx, (rec, res) in enumerate(zip(records, results)):
@@ -125,7 +158,6 @@ class LocalFileOrganizerEngine:
             else DEFAULT_SUBCATEGORY.get(new_category, "Miscellaneous")
         )
 
-        # Persist into UserCorrectionMemory immediately so future scans learn from this override
         if rec is not None:
             vec = self.clf.embed_record(rec)
             self.clf.correction_mem.record_correction(rec, vec, new_category, subcat)
@@ -243,7 +275,6 @@ class LocalFileOrganizerEngine:
                 shutil.move(str(cur), str(orig))
                 restored += 1
 
-        # Clean up empty Category/Subcategory/Organized directories left behind after rollback
         dest_root = target_dir / "Organized"
         for d in sorted(created_dirs, key=lambda p: len(str(p)), reverse=True):
             if d.exists() and d != target_dir and not any(d.iterdir()):

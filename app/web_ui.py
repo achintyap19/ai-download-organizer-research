@@ -1,18 +1,33 @@
 ﻿from __future__ import annotations
 
 import html
+import json
+import threading
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import List
+from typing import Dict, List
 
 from app.organizer_engine import LocalFileOrganizerEngine, PlannedItem
 from cascade_classifier import VALID_CATEGORIES
 
-ENGINE = LocalFileOrganizerEngine(use_vision=False)
+ENGINE = LocalFileOrganizerEngine(use_vision=False, fast_only=False)
 TARGET_FOLDER: str = str((Path.home() / "Downloads").resolve())
 CURRENT_PLAN: List[PlannedItem] = []
 STATUS_BANNER: str = ""
+
+SCAN_LOCK = threading.Lock()
+SCAN_STATE: Dict[str, object] = {
+    "running": False,
+    "done": False,
+    "error": "",
+    "phase": "",
+    "current_file": "",
+    "scanned_files": 0,
+    "total_files": 0,
+    "scanned_bytes": 0,
+    "total_bytes": 0,
+}
 
 
 def _fmt_size(num_bytes: int) -> str:
@@ -20,7 +35,60 @@ def _fmt_size(num_bytes: int) -> str:
         return f"{num_bytes} B"
     if num_bytes < 1024 * 1024:
         return f"{num_bytes / 1024:.1f} KB"
-    return f"{num_bytes / (1024 * 1024):.1f} MB"
+    if num_bytes < 1024 * 1024 * 1024:
+        return f"{num_bytes / (1024 * 1024):.2f} MB"
+    return f"{num_bytes / (1024 * 1024 * 1024):.2f} GB"
+
+
+def _run_scan_worker(folder_str: str) -> None:
+    global CURRENT_PLAN, STATUS_BANNER
+    try:
+        target = Path(folder_str)
+        stats = ENGINE.measure_folder(target)
+        with SCAN_LOCK:
+            SCAN_STATE.update(
+                {
+                    "running": True,
+                    "done": False,
+                    "error": "",
+                    "phase": "Extracting text & metadata...",
+                    "current_file": "",
+                    "scanned_files": 0,
+                    "total_files": stats["total_files"],
+                    "scanned_bytes": 0,
+                    "total_bytes": stats["total_bytes"],
+                }
+            )
+
+        def on_progress(s_files: int, t_files: int, s_bytes: int, t_bytes: int, phase: str, fname: str) -> None:
+            with SCAN_LOCK:
+                SCAN_STATE.update(
+                    {
+                        "scanned_files": s_files,
+                        "total_files": t_files,
+                        "scanned_bytes": s_bytes,
+                        "total_bytes": t_bytes,
+                        "phase": phase,
+                        "current_file": fname,
+                    }
+                )
+
+        plan = ENGINE.scan_and_plan(target, progress_cb=on_progress)
+        CURRENT_PLAN = plan
+        g = ENGINE.group_plan(plan)
+        STATUS_BANNER = (
+            f"Scanned {len(plan)} files ({_fmt_size(stats['total_bytes'])}) in '{folder_str}' — "
+            f"{g['ready_count']} ready to move, {g['review_count']} in review queue."
+        )
+        with SCAN_LOCK:
+            SCAN_STATE["running"] = False
+            SCAN_STATE["done"] = True
+    except Exception as exc:
+        STATUS_BANNER = f"Scan error: {exc}"
+        with SCAN_LOCK:
+            SCAN_STATE["running"] = False
+            SCAN_STATE["done"] = True
+            SCAN_STATE["error"] = str(exc)
 
 
 def _render_item_row(item: PlannedItem, is_review: bool = False) -> str:
@@ -63,15 +131,35 @@ def render_html() -> str:
     ready_count = grouped["ready_count"]
     review_count = grouped["review_count"]
     mem_count = len(ENGINE.clf.correction_mem.entries)
+    total_plan_bytes = sum(x.size_bytes for x in CURRENT_PLAN)
+
+    with SCAN_LOCK:
+        is_scanning = bool(SCAN_STATE["running"])
 
     banner = (
         f'<div style="background:#172554;border:1px solid #1d4ed8;color:#93c5fd;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-weight:500;">{html.escape(STATUS_BANNER)}</div>'
-        if STATUS_BANNER
+        if (STATUS_BANNER and not is_scanning)
         else ""
     )
 
+    progress_box = f"""
+    <div id="progressBox" style="display:{"block" if is_scanning else "none"};background:#1e293b;border:1px solid #3b82f6;border-radius:10px;padding:16px;margin-bottom:20px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:14px;">
+        <strong id="progPhase" style="color:#60a5fa;">Initializing scan...</strong>
+        <span id="progStats" style="color:#e2e8f0;font-weight:600;">0 / 0 files &bull; 0.00 MB / 0.00 MB</span>
+      </div>
+      <div style="width:100%;height:14px;background:#0f172a;border-radius:999px;overflow:hidden;border:1px solid #334155;">
+        <div id="progBar" style="width:0%;height:100%;background:linear-gradient(90deg,#2563eb,#38bdf8);transition:width 0.2s ease;"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:12px;color:#94a3b8;">
+        <span id="progFile">Waiting...</span>
+        <span id="progPct">0%</span>
+      </div>
+    </div>
+    """
+
     review_section = ""
-    if review_items:
+    if review_items and not is_scanning:
         r_rows = "".join(_render_item_row(x, is_review=True) for x in review_items)
         review_section = f"""
         <div style="background:#1e293b;border:1px solid #b45309;border-radius:10px;margin-bottom:24px;overflow:hidden;">
@@ -97,36 +185,38 @@ def render_html() -> str:
         """
 
     cat_sections = []
-    for cat, items in ready_by_cat.items():
-        rows = "".join(_render_item_row(x, is_review=False) for x in items)
-        cat_sections.append(
-            f"""
-            <div style="background:#1e293b;border:1px solid #334155;border-radius:10px;margin-bottom:16px;overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,0.25);">
-              <div style="padding:10px 16px;background:#0f172a;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;">
-                <strong style="font-size:15px;color:#f8fafc;">{html.escape(cat)}</strong>
-                <span style="background:#334155;color:#e2e8f0;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;">{len(items)} file(s)</span>
-              </div>
-              <table style="width:100%;border-collapse:collapse;text-align:left;font-size:14px;">
-                <thead style="background:#162032;color:#94a3b8;font-size:12px;">
-                  <tr>
-                    <th style="padding:8px 12px;">File</th>
-                    <th style="padding:8px 12px;">Size</th>
-                    <th style="padding:8px 12px;">Destination Subfolder</th>
-                    <th style="padding:8px 12px;">Conf</th>
-                    <th style="padding:8px 12px;">Status</th>
-                    <th style="padding:8px 12px;">Engine</th>
-                    <th style="padding:8px 12px;">Change Category</th>
-                  </tr>
-                </thead>
-                <tbody>{rows}</tbody>
-              </table>
-            </div>
-            """
-        )
+    if not is_scanning:
+        for cat, items in ready_by_cat.items():
+            cat_bytes = sum(x.size_bytes for x in items)
+            rows = "".join(_render_item_row(x, is_review=False) for x in items)
+            cat_sections.append(
+                f"""
+                <div style="background:#1e293b;border:1px solid #334155;border-radius:10px;margin-bottom:16px;overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,0.25);">
+                  <div style="padding:10px 16px;background:#0f172a;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;">
+                    <strong style="font-size:15px;color:#f8fafc;">{html.escape(cat)}</strong>
+                    <span style="background:#334155;color:#e2e8f0;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;">{len(items)} file(s) &bull; {_fmt_size(cat_bytes)}</span>
+                  </div>
+                  <table style="width:100%;border-collapse:collapse;text-align:left;font-size:14px;">
+                    <thead style="background:#162032;color:#94a3b8;font-size:12px;">
+                      <tr>
+                        <th style="padding:8px 12px;">File</th>
+                        <th style="padding:8px 12px;">Size</th>
+                        <th style="padding:8px 12px;">Destination Subfolder</th>
+                        <th style="padding:8px 12px;">Conf</th>
+                        <th style="padding:8px 12px;">Status</th>
+                        <th style="padding:8px 12px;">Engine</th>
+                        <th style="padding:8px 12px;">Change Category</th>
+                      </tr>
+                    </thead>
+                    <tbody>{rows}</tbody>
+                  </table>
+                </div>
+                """
+            )
 
     empty_state = (
         '<div style="background:#1e293b;border:1px dashed #475569;border-radius:10px;padding:36px;text-align:center;color:#94a3b8;">Enter a local folder path above and click <strong style="color:#f1f5f9;">Scan &amp; Preview</strong> to inspect files offline.</div>'
-        if not CURRENT_PLAN
+        if (not CURRENT_PLAN and not is_scanning)
         else ""
     )
 
@@ -146,38 +236,74 @@ def render_html() -> str:
   </p>
 
   {banner}
+  {progress_box}
 
   <div style="background:#1e293b;padding:16px;border-radius:10px;border:1px solid #334155;box-shadow:0 2px 6px rgba(0,0,0,0.25);margin-bottom:20px;">
     <form method="POST" action="/scan" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
       <label style="font-weight:600;font-size:14px;color:#e2e8f0;">Folder:</label>
-      <input type="text" name="folder" value="{html.escape(TARGET_FOLDER)}" style="flex:1;min-width:360px;padding:8px 12px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:6px;font-size:14px;" />
+      <input type="text" name="folder" value="{html.escape(TARGET_FOLDER)}" style="flex:1;min-width:340px;padding:8px 12px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:6px;font-size:14px;" />
       <label style="display:flex;align-items:center;gap:5px;font-size:13px;color:#cbd5e1;cursor:pointer;">
         <input type="checkbox" name="vision" value="1" {"checked" if ENGINE.clf.use_vision_for_sparse_images else ""} /> Vision VLM on sparse images
       </label>
       <label style="display:flex;align-items:center;gap:5px;font-size:13px;color:#cbd5e1;cursor:pointer;">
         <input type="checkbox" name="fast_only" value="1" {"checked" if ENGINE.fast_only else ""} /> Fast Mode (Skip LLM, &lt;1s)
       </label>
-      <button type="submit" onclick="this.innerText='Scanning...';this.style.opacity='0.7';" style="padding:8px 18px;background:#3b82f6;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">Scan &amp; Preview</button>
+      <button type="submit" {"disabled" if is_scanning else ""} style="padding:8px 18px;background:#3b82f6;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">{"Scanning..." if is_scanning else "Scan & Preview"}</button>
     </form>
 
     <div style="display:flex;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid #334155;align-items:center;flex-wrap:wrap;">
       <form method="POST" action="/confirm_move" style="margin:0;" onsubmit="return confirm('Move {ready_count} ready file(s) into Organized/<Category>/<Subcategory>/?');">
-        <button type="submit" {"disabled" if ready_count == 0 else ""} style="padding:8px 18px;background:{"#16a34a" if ready_count > 0 else "#334155"};color:{"white" if ready_count > 0 else "#64748b"};border:none;border-radius:6px;cursor:{"pointer" if ready_count > 0 else "not-allowed"};font-weight:600;font-size:14px;">
+        <button type="submit" {"disabled" if (ready_count == 0 or is_scanning) else ""} style="padding:8px 18px;background:{"#16a34a" if (ready_count > 0 and not is_scanning) else "#334155"};color:{"white" if (ready_count > 0 and not is_scanning) else "#64748b"};border:none;border-radius:6px;cursor:{"pointer" if (ready_count > 0 and not is_scanning) else "not-allowed"};font-weight:600;font-size:14px;">
           Confirm &amp; Move Ready Files ({ready_count})
         </button>
       </form>
       <form method="POST" action="/undo" style="margin:0;">
-        <button type="submit" style="padding:8px 16px;background:#dc2626;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">
+        <button type="submit" {"disabled" if is_scanning else ""} style="padding:8px 16px;background:#dc2626;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">
           Undo Last Move
         </button>
       </form>
-      <span style="font-size:13px;color:#94a3b8;">Ready: <strong style="color:#4ade80;">{ready_count}</strong> | Needs Review (held back): <strong style="color:#fbbf24;">{review_count}</strong></span>
+      <span style="font-size:13px;color:#94a3b8;">
+        Total Folder Scanned: <strong style="color:#38bdf8;">{_fmt_size(total_plan_bytes)}</strong> |
+        Ready: <strong style="color:#4ade80;">{ready_count}</strong> |
+        Needs Review: <strong style="color:#fbbf24;">{review_count}</strong>
+      </span>
     </div>
   </div>
 
   {review_section}
   {"".join(cat_sections)}
   {empty_state}
+
+  <script>
+    function fmtBytes(b) {{
+      if (b < 1024) return b + " B";
+      if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+      if (b < 1073741824) return (b / 1048576).toFixed(2) + " MB";
+      return (b / 1073741824).toFixed(2) + " GB";
+    }}
+    const activeScan = {"true" if is_scanning else "false"};
+    if (activeScan) {{
+      const timer = setInterval(async () => {{
+        try {{
+          const r = await fetch('/progress');
+          const d = await r.json();
+          const pct = d.total_bytes > 0
+            ? Math.min(100, Math.round((d.scanned_bytes / d.total_bytes) * 100))
+            : (d.total_files > 0 ? Math.min(100, Math.round((d.scanned_files / d.total_files) * 100)) : 0);
+          document.getElementById('progBar').style.width = pct + '%';
+          document.getElementById('progPct').innerText = pct + '%';
+          document.getElementById('progPhase').innerText = d.phase || 'Scanning...';
+          document.getElementById('progStats').innerText =
+            `${{d.scanned_files}} / ${{d.total_files}} files \u2022 ${{fmtBytes(d.scanned_bytes)}} / ${{fmtBytes(d.total_bytes)}}`;
+          document.getElementById('progFile').innerText = d.current_file ? ('Current: ' + d.current_file) : 'Reading files...';
+          if (!d.running) {{
+            clearInterval(timer);
+            window.location.href = '/';
+          }}
+        }} catch (e) {{}}
+      }}, 250);
+    }}
+  </script>
 </body>
 </html>"""
 
@@ -188,12 +314,24 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
 
     def _redirect(self, msg: str = "") -> None:
         global STATUS_BANNER
-        STATUS_BANNER = msg
+        if msg:
+            STATUS_BANNER = msg
         self.send_response(303)
         self.send_header("Location", "/")
         self.end_headers()
 
     def do_GET(self) -> None:
+        if self.path == "/progress":
+            with SCAN_LOCK:
+                payload = json.dumps(SCAN_STATE).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+
         body = render_html().encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -211,14 +349,25 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
             TARGET_FOLDER = folder
             ENGINE.clf.use_vision_for_sparse_images = "vision" in form
             ENGINE.fast_only = "fast_only" in form
-            try:
-                CURRENT_PLAN = ENGINE.scan_and_plan(Path(folder))
-                g = ENGINE.group_plan(CURRENT_PLAN)
-                self._redirect(
-                    f"Scanned {len(CURRENT_PLAN)} files in '{folder}' — {g['ready_count']} ready to move, {g['review_count']} in review queue."
+            with SCAN_LOCK:
+                if SCAN_STATE["running"]:
+                    self._redirect()
+                    return
+                SCAN_STATE.update(
+                    {
+                        "running": True,
+                        "done": False,
+                        "error": "",
+                        "phase": "Counting files & folder size...",
+                        "current_file": "",
+                        "scanned_files": 0,
+                        "total_files": 0,
+                        "scanned_bytes": 0,
+                        "total_bytes": 0,
+                    }
                 )
-            except Exception as exc:
-                self._redirect(f"Scan error: {exc}")
+            threading.Thread(target=_run_scan_worker, args=(folder,), daemon=True).start()
+            self._redirect()
 
         elif self.path == "/override":
             item_id = int(form.get("item_id", ["-1"])[0])
@@ -252,8 +401,8 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
 
 def main() -> None:
     host, port = "127.0.0.1", 8501
-    server = HTTPServer((host, port), OrganizerHTTPHandler)
-    print(f"Local AI File Organizer (v1 Offline Dark Mode) running at http://{host}:{port}")
+    server = ThreadingHTTPServer((host, port), OrganizerHTTPHandler)
+    print(f"Local AI File Organizer (v1 Offline + Live Progress Bar) running at http://{host}:{port}")
     print("Press Ctrl+C to stop.")
     server.serve_forever()
 
