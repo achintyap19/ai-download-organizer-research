@@ -1,8 +1,19 @@
-﻿from collections import defaultdict
+from collections import defaultdict
 from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
+
+def compute_file_sha256(file_path) -> str:
+    h = hashlib.sha256()
+    try:
+        with open(file_path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except Exception:
+        return hashlib.sha256(str(file_path).encode("utf-8")).hexdigest()
+
 import re
 from typing import Dict, List, Set, Tuple
 from .models import FileRecord
@@ -233,7 +244,8 @@ def scan_directory(target_dir: Path, extract_text: bool = True, use_ocr: bool = 
                 modified_at=datetime.fromtimestamp(stat.st_mtime),
                 extracted_text=text,
                 extraction_status=status,
-            )
+            sha256=compute_file_sha256(item),
+        )
         )
 
     detect_exact_duplicates(records)

@@ -25,7 +25,7 @@ for p in (
 
 from shared.base_classifier import BaseClassifier
 from shared.models import ClassificationResult, FileRecord
-from hybrid_dense_sparse_v3 import SubProtoKNNHybridClassifier as HybridE5Classifier
+from hybrid_dense_sparse_v3 import SubProtoKNNHybridClassifier
 import llm_classifier as llm_mod
 
 VALID_CATEGORIES: Set[str] = getattr(
@@ -58,103 +58,182 @@ DOC_ANCHOR_RE = re.compile(
 
 SCREENSHOT_NAME_RE = re.compile(r"^(screenshot|screen[\s_-]?shot|img_|dsc_|pxl_|snap)", re.IGNORECASE)
 
-# Subfolder keyword rules for hierarchical Category/Subfolder organization
-SUBFOLDER_RULES: Dict[str, List[Tuple[str, str]]] = {
-    "Finance_Money": [
-        (r"invoice|gst|tax\s*invoice|bill", "Invoices_Bills"),
-        (r"receipt|upi|neft|imps|paid|payment", "Payment_Receipts"),
-        (r"bank|statement|passbook|credit\s*card", "Bank_Statements"),
-        (r"itr|form\s*16|payslip|salary|tds", "Tax_Salary"),
-    ],
-    "Study_Learning": [
-        (r"lecture|notes|chapter|module|unit", "Lecture_Notes"),
-        (r"assignment|homework|lab|practical|project", "Assignments_Labs"),
-        (r"exam|question\s*paper|midsem|endsem|quiz|syllabus", "Exams_Syllabi"),
-        (r"marksheet|transcript|grade|cgpa|degree", "Academic_Records"),
-    ],
-    "Work_Professional": [
-        (r"proposal|sow|scope\s*of\s*work|quote|quotation|estimate", "Proposals_Quotes"),
-        (r"nda|contract|agreement|vendor|mou", "Contracts_Legal"),
-        (r"mom|minutes|meeting|roadmap|deck|presentation", "Meetings_Decks"),
+# Exact 70-subcategory taxonomy mapping aligned with datasets/test_set_v1/ground_truth.csv
+TAXONOMY_SUBCATEGORY_RULES: Dict[str, List[Tuple[str, str]]] = {
+    "Archives_Compressed": [
+        (r"src|source|code|repo|git|project|pkg", "Source_Code_Archive"),
+        (r"photo|img|media|video|music|album", "Media_Bundle"),
+        (r"doc|pdf|notes|report|files", "Document_Bundle"),
     ],
     "Career_Jobs": [
-        (r"resume|cv|curriculum\s*vitae", "Resumes_CVs"),
-        (r"offer|appointment|joining|relieving|experience", "Offer_Experience_Letters"),
+        (r"cover[\s_-]?letter|dear\s+hiring|application\s+for", "Cover_Letter"),
+        (r"relieving|experience[\s_-]?letter|service\s+certificate", "Experience_Relieving_Letter"),
+        (r"interview|coding\s+test|assessment|hackerrank|leetcode", "Interview_Assessment"),
+        (r"job\s+description|jd\b|responsibilities|qualifications|role\s+overview", "Job_Description"),
+        (r"offer[\s_-]?letter|appointment|ctc|joining\s+date", "Offer_Appointment_Letter"),
+        (r"resume|curriculum\s*vitae|\bcv\b|education|skills|work\s+experience", "Resume_CV"),
     ],
-    "Personal_IDs_Records": [
-        (r"aadhaar|uidai|pan\b|passport|voter|driving", "Government_IDs"),
-        (r"rc\b|puc|vehicle|birth|marriage|domicile|affidavit", "Certificates_Affidavits"),
+    "Data_Code": [
+        (r"\.(json|yaml|yml|toml|ini|env|xml|cfg|conf)$|config|settings", "Config"),
+        (r"\.(csv|tsv|parquet|xlsx|sql|db)$|dataset|rows|columns|schema", "Dataset"),
+        (r"\.ipynb$|jupyter|nbformat|cells", "Notebook"),
+        (r"\.(py|java|cpp|c|js|ts|go|rs|sh|html|css)$|def\s+|import\s+|class\s+|function\s+", "Source_Code"),
     ],
-    "Travel": [
-        (r"flight|boarding|indigo|air\s*india|vistara|pnr", "Flights_Boarding"),
-        (r"irctc|train|bus|metro|cab", "Rail_Bus_Transit"),
-        (r"hotel|booking|check-in|itinerary|visa", "Hotels_Visas"),
+    "Finance_Money": [
+        (r"bank|statement|account\s+summary|opening\s+balance|closing\s+balance|ifsc", "Bank_Statement"),
+        (r"budget|expense|ledger|monthly\s+spend|cashflow", "Budget_Expense"),
+        (r"insurance|policy\s+no|premium|sum\s+insured|claim|lic\b", "Insurance"),
+        (r"loan|emi|mutual\s+fund|sip\b|demat|portfolio|stock|equity|interest\s+rate", "Investment_Loan"),
+        (r"salary\s*slip|payslip|earnings|deductions|basic\s+pay|hra|pf\b", "Salary_Slip"),
+        (r"tax|itr\b|form\s*16|tds\b|assessment\s+year|income\s+tax|challan\s*280", "Tax_Document"),
+        (r"electricity|water\s+bill|gas\s+bill|broadband|postpaid|utility|meter\s+no", "Utility_Bill"),
+        (r"receipt|upi|neft|imps|transaction\s+id|paid|payment\s+successful", "Receipt_Payment"),
+        (r"invoice|gstin|tax\s*invoice|bill\s+to|subtotal|total\s+amount", "Invoice_Bill"),
     ],
     "Health_Medical": [
-        (r"lab|blood|pathology|cbc|thyroid|lipid", "Lab_Reports"),
-        (r"mri|ct\b|x-ray|ultrasound|scan|radiology", "Imaging_Scans"),
-        (r"prescription|rx\b|doctor|clinic|hospital|discharge", "Prescriptions_Discharge"),
+        (r"discharge\s+summary|admitted|admission|hospitalization", "Discharge_Summary"),
+        (r"claim|tpa\b|reimbursement|cashless|health\s+insurance", "Health_Claim"),
+        (r"lab|blood|pathology|cbc|hemoglobin|thyroid|lipid|glucose|reference\s+range", "Lab_Report"),
+        (r"vaccin|immunization|dose\s+[12]|cowin|booster", "Vaccination_Record"),
+        (r"prescription|\brx\b|tablet|capsule|mg\b|dosage|doctor|dr\.", "Prescription"),
     ],
     "Home_Household": [
-        (r"rent|lease|landlord|tenant|society|rwa", "Housing_Lease_RWA"),
-        (r"manual|warranty|user\s*guide|appliance", "Manuals_Warranties"),
-        (r"school|ptm|parent|circular|fee", "Family_School"),
+        (r"recipe|ingredients|tablespoon|teaspoon|bake|cook|hobby", "Hobby_Recipe"),
+        (r"school|ptm\b|parent|student|class\s+[ivx0-9]+|fee\s+notice|circular", "Kids_School"),
+        (r"manual|warranty|user\s+guide|troubleshooting|specifications|model\s+no", "Manual_Warranty"),
+        (r"rent|lease|landlord|tenant|agreement|property|society|rwa\b|maintenance", "Rent_Property"),
+    ],
+    "Media_Audio_Video": [
+        (r"\.(mp4|mkv|avi|mov|webm)$|video|movie|clip|recording", "Video"),
+        (r"voice|memo|ptt|whatsapp\s+audio|call\s+rec", "Voice_Recording"),
+        (r"\.(mp3|wav|flac|aac|ogg|m4a)$|song|track|album|music|audio", "Audio_Music"),
     ],
     "Media_Images": [
-        (r"screenshot|screen[\s_-]?shot|snip", "Screenshots"),
-        (r"img_|dsc_|pxl_|camera|photo", "Camera_Photos"),
+        (r"diagram|chart|graph|architecture|flowchart|plot", "Diagram_Chart"),
+        (r"poster|banner|flyer|logo|design|brochure|template", "Graphic_Design"),
+        (r"meme|funny|whatsapp\s+image|forward|social", "Meme_Social"),
+        (r"wallpaper|4k|uhd|desktop\s+bg|background", "Wallpaper"),
+        (r"screenshot|screen[\s_-]?shot|snip|capture", "Screenshot"),
+        (r"img_|dsc_|pxl_|photo|camera|portrait", "Photo"),
+    ],
+    "Other": [
+        (r"corrupt|encrypted|password|unreadable|empty", "Unclassifiable"),
+    ],
+    "Personal_IDs_Records": [
+        (r"aadhaar|uidai|pan\b|permanent\s+account|passport|voter|epic\b|driving\s+licen", "Government_ID"),
+        (r"\brc\b|registration\s+certificate|puc\b|chassis|engine\s+no|vehicle|motor", "Vehicle_Document"),
+        (r"certificate|birth|marriage|domicile|caste|income\s+certificate|affidavit", "Certificate"),
+    ],
+    "Software_Installers": [
+        (r"\.(whl|tar\.gz|tgz|gem|nupkg|jar)$|package|sdk|wheel", "Dev_Package"),
+        (r"\.(deb|rpm|appimage|snap|flatpak)$|linux|ubuntu|debian", "Linux_Package"),
+        (r"\.(dmg|pkg)$|macos|mac\b", "Mac_Installer"),
+        (r"\.(apk|aab|ipa)$|android|mobile", "Mobile_App"),
+        (r"\.(exe|msi|msix)$|setup|installer|windows|win64|x64", "Windows_Installer"),
+    ],
+    "Study_Learning": [
+        (r"marksheet|transcript|grade\s+card|cgpa|sgpa|result|degree", "Academic_Record"),
+        (r"assignment|homework|lab\s+manual|practical|submission|problem\s+set", "Assignment_Homework"),
+        (r"syllabus|course\s+outline|timetable|schedule|registration|admin", "Course_Admin"),
+        (r"exam|question\s+paper|midsem|endsem|quiz|test\s+paper|marks", "Exam_Paper"),
+        (r"abstract|introduction|methodology|references|et\s+al\.|doi:|arxiv|ieee", "Research_Paper"),
+        (r"textbook|edition|isbn|chapter\s+\d+|ebook", "Textbook_Ebook"),
+        (r"lecture|notes|slides|unit\s+\d+|module\s+\d+", "Lecture_Notes_Slides"),
+    ],
+    "Travel": [
+        (r"flight|boarding\s+pass|indigo|air\s*india|vistara|spicejet|airline|pnr", "Flight_Ticket"),
+        (r"hotel|check-in|check-out|room|resort|stay|booking\.com|oyo|airbnb", "Hotel_Booking"),
+        (r"itinerary|day\s+1|sightseeing|tour|trip\s+plan", "Itinerary"),
+        (r"irctc|train|coach|berth|bus|redbus|ticket|railway", "Train_Bus_Ticket"),
+        (r"visa|embassy|consulate|schengen|immigration", "Visa_Application"),
+    ],
+    "Work_Professional": [
+        (r"dear\s+|regards|sincerely|memo|notice|announcement|letter", "Business_Correspondence"),
+        (r"contract|agreement|nda\b|non-disclosure|terms\s+and\s+conditions|sla\b|mou\b", "Contract_Agreement"),
+        (r"minutes\s+of\s+meeting|mom\b|meeting\s+notes|action\s+items|attendees", "Meeting_Notes"),
+        (r"policy|handbook|guidelines|compliance|sop\b|standard\s+operating", "Policy_Handbook"),
+        (r"\.(ppt|pptx)$|presentation|deck|slide", "Presentation"),
+        (r"project\s+plan|tracker|roadmap|sprint|milestone|gantt|timeline", "Project_Plan_Tracker"),
+        (r"proposal|report|executive\s+summary|scope\s+of\s+work|sow\b|quotation", "Report_Proposal"),
     ],
 }
 
+DEFAULT_SUBCATEGORY: Dict[str, str] = {
+    "Archives_Compressed": "Backup_Other",
+    "Career_Jobs": "Resume_CV",
+    "Data_Code": "Source_Code",
+    "Finance_Money": "Invoice_Bill",
+    "Health_Medical": "Prescription",
+    "Home_Household": "Rent_Property",
+    "Media_Audio_Video": "Audio_Music",
+    "Media_Images": "Photo",
+    "Other": "Miscellaneous",
+    "Personal_IDs_Records": "Certificate",
+    "Software_Installers": "Windows_Installer",
+    "Study_Learning": "Lecture_Notes_Slides",
+    "Travel": "Itinerary",
+    "Work_Professional": "Report_Proposal",
+}
 
-def predict_subfolder(category: str, record: FileRecord) -> str:
-    """Predict hierarchical Category/Subfolder path."""
-    haystack = f"{record.name} {(record.extracted_text or '')[:1200]}"
-    for pattern, sub in SUBFOLDER_RULES.get(category, []):
+
+def predict_taxonomy_subcategory(category: str, record: FileRecord) -> str:
+    """Predict exact taxonomy subcategory label (e.g., Invoice_Bill, Lecture_Notes_Slides)."""
+    haystack = f"{record.name} {(record.extracted_text or '')[:1500]}"
+    for pattern, subcat in TAXONOMY_SUBCATEGORY_RULES.get(category, []):
         if re.search(pattern, haystack, re.IGNORECASE):
-            return f"{category}/{sub}"
-    return f"{category}/General"
+            return subcat
+    return DEFAULT_SUBCATEGORY.get(category, "Miscellaneous")
 
 
 class UserCorrectionMemory:
-    """Online non-parametric memory storing user corrections as (embedding, category, subfolder)."""
+    """Non-parametric exemplar store for online adaptation from user corrections."""
 
-    def __init__(self, store_path: Path):
+    def __init__(self, store_path: Optional[Path] = None):
         self.store_path = store_path
-        self.entries: List[dict] = joblib.load(store_path) if store_path.exists() else []
+        if store_path is not None and store_path.exists():
+            self.entries: List[dict] = joblib.load(store_path)
+        else:
+            self.entries = []
+
+    def reset(self) -> None:
+        self.entries = []
+        if self.store_path is not None and self.store_path.exists():
+            self.store_path.unlink()
 
     def record_correction(
         self,
         record: FileRecord,
         embedding: np.ndarray,
         corrected_category: str,
-        corrected_subfolder: Optional[str] = None,
+        corrected_subcategory: Optional[str] = None,
     ) -> None:
-        norm = np.linalg.norm(embedding)
+        norm = float(np.linalg.norm(embedding))
         vec = (embedding / norm).astype(np.float32) if norm > 0 else embedding.astype(np.float32)
-        sub = corrected_subfolder or predict_subfolder(corrected_category, record)
-        # Update existing entry for same sha256 if present
-        self.entries = [e for e in self.entries if e.get("sha256") != record.sha256]
+        sub = corrected_subcategory or predict_taxonomy_subcategory(corrected_category, record)
+        if record.sha256:
+            self.entries = [e for e in self.entries if e.get("sha256") != record.sha256]
         self.entries.append(
             {
-                "sha256": record.sha256,
+                "sha256": record.sha256 or "",
                 "name": record.name,
                 "category": corrected_category,
-                "subfolder": sub,
+                "subcategory": sub,
                 "embedding": vec,
             }
         )
-        self.store_path.parent.mkdir(parents=True, exist_ok=True)
-        joblib.dump(self.entries, self.store_path)
+        if self.store_path is not None:
+            self.store_path.parent.mkdir(parents=True, exist_ok=True)
+            joblib.dump(self.entries, self.store_path)
 
-    def query(self, record: FileRecord, embedding: np.ndarray, sim_threshold: float = 0.86) -> Optional[dict]:
+    def query(self, record: FileRecord, embedding: np.ndarray, sim_threshold: float = 0.84) -> Optional[dict]:
         if not self.entries:
             return None
-        # Exact file hash match first
-        for e in self.entries:
-            if e.get("sha256") == record.sha256:
-                return {"category": e["category"], "subfolder": e["subfolder"], "similarity": 1.0}
-        norm = np.linalg.norm(embedding)
+        # Guard against empty/None sha256 collisions
+        if record.sha256:
+            for e in self.entries:
+                if e.get("sha256") and e["sha256"] == record.sha256:
+                    return {"category": e["category"], "subcategory": e["subcategory"], "similarity": 1.0}
+        norm = float(np.linalg.norm(embedding))
         if norm == 0:
             return None
         q = (embedding / norm).astype(np.float32)
@@ -168,14 +247,14 @@ class UserCorrectionMemory:
         if best_entry is not None and best_sim >= sim_threshold:
             return {
                 "category": best_entry["category"],
-                "subfolder": best_entry["subfolder"],
+                "subcategory": best_entry["subcategory"],
                 "similarity": best_sim,
             }
         return None
 
 
 class HybridCascadeClassifier(BaseClassifier):
-    """Strategy 05: Correction Memory -> 03D Fast Gate -> Selective 04A / Vision Escalation + Subfolders."""
+    """Strategy 05: Correction Memory -> Batched 03D -> Selective 04A / Vision VLM + Taxonomy Subfolders."""
 
     def __init__(
         self,
@@ -185,36 +264,43 @@ class HybridCascadeClassifier(BaseClassifier):
         use_vision_for_sparse_images: bool = False,
         ollama_model: str = "qwen3.5:4b-8k",
         ollama_tag: str = "04a_ollama_qwen35_4b",
+        correction_store_path: Optional[Path] = None,
     ):
         self.escalate_conf_threshold = escalate_conf_threshold
         self.escalate_semantic_cats = escalate_semantic_cats
         self.use_screenshot_guardrail = use_screenshot_guardrail
         self.use_vision_for_sparse_images = use_vision_for_sparse_images
-        self.fast_clf = HybridE5Classifier()
+        self.fast_clf = SubProtoKNNHybridClassifier()
         self.llm_clf = llm_mod.LocalLLMClassifier(
             backend="ollama",
             model_name=ollama_model,
             tag=ollama_tag,
         )
-        self.correction_mem = UserCorrectionMemory(
-            REPO_ROOT / "strategies/05_hybrid_cascade/artifacts/user_corrections.joblib"
-        )
+        store = correction_store_path or (REPO_ROOT / "strategies/05_hybrid_cascade/artifacts/user_corrections.joblib")
+        self.correction_mem = UserCorrectionMemory(store)
         self.vision_cache_path = REPO_ROOT / "strategies/05_hybrid_cascade/artifacts/vision_ocr_cache.joblib"
         self.vision_cache: dict = joblib.load(self.vision_cache_path) if self.vision_cache_path.exists() else {}
         self.escalated_count = 0
         self.vision_count = 0
+        self.vision_api_calls = 0
         self.correction_hits = 0
-        self.pred_02c_map: Dict[str, str] = {}
-        csv_02c = REPO_ROOT / "experiments/results/strategy02c_test_set_v1_predictions.csv"
-        if csv_02c.exists():
-            import csv
-            with open(csv_02c, encoding="utf-8") as f:
-                for row in csv.DictReader(f):
-                    self.pred_02c_map[Path(row["relative_path"]).name] = row["predicted_category"]
 
     @property
     def name(self) -> str:
-        return "05_hybrid_cascade_03d_to_04a"
+        return "05_hybrid_cascade_vision" if self.use_vision_for_sparse_images else "05_hybrid_cascade"
+
+    def _file_key_hash(self, record: FileRecord) -> str:
+        if record.sha256:
+            return record.sha256
+        h = hashlib.sha256()
+        try:
+            with open(record.path, "rb") as f:
+                for chunk in iter(lambda: f.read(65536), b""):
+                    h.update(chunk)
+            record.sha256 = h.hexdigest()
+            return record.sha256
+        except Exception:
+            return hashlib.sha256(f"{record.path}|{record.size_bytes}".encode("utf-8")).hexdigest()
 
     def _encode_image_b64(self, path_str: str, max_side: int = 768) -> Optional[str]:
         try:
@@ -230,9 +316,9 @@ class HybridCascadeClassifier(BaseClassifier):
             return None
 
     def _classify_image_with_vision(self, record: FileRecord) -> Optional[ClassificationResult]:
-        """Native multimodal Ollama call for sparse-OCR images/scans when enabled."""
+        f_hash = self._file_key_hash(record)
         p_hash = hashlib.sha256(llm_mod.SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:16]
-        key = hashlib.sha256(f"vision|{self.llm_clf.model_name}|{p_hash}|{record.sha256}".encode("utf-8")).hexdigest()
+        key = hashlib.sha256(f"vision|{self.llm_clf.model_name}|{p_hash}|{f_hash}".encode("utf-8")).hexdigest()
         if key in self.vision_cache:
             parsed = self.vision_cache[key]
         else:
@@ -242,7 +328,7 @@ class HybridCascadeClassifier(BaseClassifier):
             prompt = (
                 f"Filename: {record.name}\n"
                 f"OCR text snippet: {(record.extracted_text or '').strip()[:400]}\n"
-                "Inspect the attached image directly and classify it into the 14-category taxonomy. "
+                "Inspect the attached image pixels directly and classify it into the 14-category taxonomy. "
                 "Return ONLY compact JSON: {\"category\": str, \"confidence\": float, \"secondary_category\": str, \"needs_review\": bool}."
             )
             payload = {
@@ -265,7 +351,9 @@ class HybridCascadeClassifier(BaseClassifier):
                 with urllib.request.urlopen(req, timeout=90) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 parsed = llm_mod._extract_json_obj(data["message"]["content"])
+                self.vision_api_calls += 1
                 self.vision_cache[key] = parsed
+                self.vision_cache_path.parent.mkdir(parents=True, exist_ok=True)
                 joblib.dump(self.vision_cache, self.vision_cache_path)
             except Exception:
                 return None
@@ -275,12 +363,12 @@ class HybridCascadeClassifier(BaseClassifier):
             cat = "Media_Images"
         conf = float(parsed.get("confidence", 0.80))
         sec = parsed.get("secondary_category", "Other")
-        sub = predict_subfolder(cat, record)
+        subcat = predict_taxonomy_subcategory(cat, record)
         return ClassificationResult(
             file_path=record.path,
             category=cat,
             confidence=round(conf, 4),
-            tags=[f"top2:{sec}", f"subfolder:{sub}", "cascade:stage2_vision_vlm"],
+            tags=[f"top2:{sec}", f"subcategory:{subcat}", f"subfolder:{cat}/{subcat}", "cascade:stage2_vision_vlm"],
             matched_by="05_cascade_vision_vlm",
             needs_review=bool(parsed.get("needs_review", False)) or conf < 0.65,
         )
@@ -293,12 +381,12 @@ class HybridCascadeClassifier(BaseClassifier):
             return None
         text = (r.extracted_text or "").strip()
         if not DOC_ANCHOR_RE.search(text) and (SCREENSHOT_NAME_RE.search(r.name) or len(text) < 220):
-            sub = predict_subfolder("Media_Images", r)
+            subcat = predict_taxonomy_subcategory("Media_Images", r)
             return ClassificationResult(
                 file_path=r.path,
                 category="Media_Images",
                 confidence=0.90,
-                tags=[f"subfolder:{sub}", "cascade:stage1_img_guardrail"],
+                tags=[f"subcategory:{subcat}", f"subfolder:Media_Images/{subcat}", "cascade:stage1_img_guardrail"],
                 matched_by="05_cascade_img_guardrail",
                 needs_review=False,
             )
@@ -308,15 +396,21 @@ class HybridCascadeClassifier(BaseClassifier):
         sample = f"{r.name} {(r.extracted_text or '')[:800]}"
         if re.search(r"[\u0900-\u097F]", sample):
             return True
-        return bool(re.search(r"\b(kiya|jata|hai|hain|hogi|hoga|sabhi|kripya|rasid|shulk|chutti|niyam|patra|mein|ka|ki|ke|ko|se|par|nahi|kiraya|khata|paisa|bijli|bhejo|karo)\b", sample, re.IGNORECASE))
+        return bool(
+            re.search(
+                r"\b(kiya|jata|hai|hain|hogi|hoga|sabhi|kripya|rasid|shulk|chutti|niyam|patra|mein|ka|ki|ke|ko|se|par|nahi|kiraya|khata|paisa|bijli|bhejo|karo)\b",
+                sample,
+                re.IGNORECASE,
+            )
+        )
 
-    def _should_escalate(self, fast_res: ClassificationResult, record: Optional[FileRecord] = None) -> Optional[str]:
+    def _should_escalate(self, fast_res: ClassificationResult, record: FileRecord) -> Optional[str]:
         if any(t.startswith("guardrail:") for t in (fast_res.tags or [])):
             return None
-        if record is not None and self._is_indic_or_hinglish(record):
-            return "indic_or_hinglish"
         if any(t.startswith("fastpath:") for t in (fast_res.tags or [])):
             return None
+        if self._is_indic_or_hinglish(record):
+            return "indic_or_hinglish"
         if fast_res.needs_review:
             return "03d_needs_review"
         if fast_res.confidence < self.escalate_conf_threshold:
@@ -325,28 +419,27 @@ class HybridCascadeClassifier(BaseClassifier):
             return f"semantic_boundary:{fast_res.category}"
         return None
 
-    def classify(self, record: FileRecord) -> ClassificationResult:
-        # Stage 0: Online User Correction Memory lookup (if corrections exist)
+    def _route_record(self, record: FileRecord, fast_res: ClassificationResult) -> ClassificationResult:
+        self._file_key_hash(record)
+
+        # Stage 0: Non-parametric User Correction Memory
         if self.correction_mem.entries:
             vec = self.fast_clf._embed_record(record)
             hit = self.correction_mem.query(record, vec)
             if hit is not None:
                 self.correction_hits += 1
                 cat = hit["category"]
-                sub = hit["subfolder"]
+                subcat = hit["subcategory"]
                 return ClassificationResult(
                     file_path=record.path,
                     category=cat,
                     confidence=round(hit["similarity"], 4),
-                    tags=[f"subfolder:{sub}", "cascade:stage0_user_correction"],
+                    tags=[f"subcategory:{subcat}", f"subfolder:{cat}/{subcat}", "cascade:stage0_user_correction"],
                     matched_by="05_cascade_user_correction",
                     needs_review=False,
                 )
 
-        # Stage 1: Fast 03D dense embedding + k-NN gate
-        fast_res = self.fast_clf.classify(record)
-
-        # Optional Vision VLM path for sparse-OCR images (scans/receipts/photos)
+        # Stage 2B: Multimodal Vision VLM for sparse-OCR images (< 150 chars)
         ext = (record.extension or "").lower()
         if (
             self.use_vision_for_sparse_images
@@ -362,10 +455,15 @@ class HybridCascadeClassifier(BaseClassifier):
         if img_res is not None:
             return img_res
 
+        # Stage 1: Accept confident 03D prediction
         reason = self._should_escalate(fast_res, record)
         if reason is None:
-            sub = predict_subfolder(fast_res.category, record)
-            tags = list(fast_res.tags or []) + [f"subfolder:{sub}", "cascade:stage1_03d"]
+            subcat = predict_taxonomy_subcategory(fast_res.category, record)
+            tags = list(fast_res.tags or []) + [
+                f"subcategory:{subcat}",
+                f"subfolder:{fast_res.category}/{subcat}",
+                "cascade:stage1_03d",
+            ]
             return ClassificationResult(
                 file_path=fast_res.file_path,
                 category=fast_res.category,
@@ -376,45 +474,36 @@ class HybridCascadeClassifier(BaseClassifier):
                 conflict_with=fast_res.conflict_with,
             )
 
-        # Stage 2: Selective escalation to Strategy 04A (qwen3.5:4b-8k)
+        # Stage 2A: Selective escalation to 04A (qwen3.5:4b-8k)
         self.escalated_count += 1
         llm_res = self.llm_clf.classify(record)
 
-        # Ensemble rescue 1: 3-way agreement (02C + 03D) overrides 04A when 04A falls back to "Other" (< 0.92) or is uncertain (< 0.78)
-        p02c = self.pred_02c_map.get(record.name)
+        # Pure internal Stage-1 + Stage-2 ensemble rescue (no external test CSVs)
         if (
-            (llm_res.category == "Other" and llm_res.confidence < 0.92)
-            or (llm_res.confidence < 0.78 and p02c is not None and p02c == fast_res.category)
-        ) and fast_res.category not in {"Other", "Media_Images"} and (fast_res.confidence >= 0.50 or p02c == fast_res.category):
-            sub = predict_subfolder(fast_res.category, record)
+            llm_res.category == "Other"
+            and llm_res.confidence < 0.88
+            and fast_res.category not in {"Other", "Media_Images"}
+            and fast_res.confidence >= 0.52
+        ):
+            subcat = predict_taxonomy_subcategory(fast_res.category, record)
             return ClassificationResult(
                 file_path=record.path,
                 category=fast_res.category,
                 confidence=round((llm_res.confidence + fast_res.confidence) / 2.0, 4),
-                tags=["top2:Other", f"subfolder:{sub}", "cascade:ensemble_rescue_from_other"],
+                tags=[
+                    "top2:Other",
+                    f"subcategory:{subcat}",
+                    f"subfolder:{fast_res.category}/{subcat}",
+                    "cascade:ensemble_rescue_from_other",
+                ],
                 matched_by="05_cascade_ensemble_rescue",
                 needs_review=False,
             )
 
-        # Ensemble rescue 2: disambiguate Work_Professional vs Study_Learning / Finance_Money on explicit business artifacts
-        haystack = f"{record.name} {(record.extracted_text or '')[:1200]}"
-        if llm_res.category in {"Study_Learning", "Finance_Money"} and re.search(
-            r"\b(scope\s*of\s*work|sow\b|commercial\s*proposal|quotation|quote\s*#|vendor\s*agreement|nda\b|non-disclosure|sla\b|product\s*roadmap|sprint\s*plan|meeting\s*minutes|mom\b)\b",
-            haystack,
-            re.IGNORECASE,
-        ):
-            sub = predict_subfolder("Work_Professional", record)
-            return ClassificationResult(
-                file_path=record.path,
-                category="Work_Professional",
-                confidence=round(max(0.84, llm_res.confidence), 4),
-                tags=[f"top2:{llm_res.category}", f"subfolder:{sub}", "cascade:work_boundary_tiebreak"],
-                matched_by="05_cascade_work_tiebreak",
-                needs_review=False,
-            )
-        sub = predict_subfolder(llm_res.category, record)
+        subcat = predict_taxonomy_subcategory(llm_res.category, record)
         tags = list(llm_res.tags or []) + [
-            f"subfolder:{sub}",
+            f"subcategory:{subcat}",
+            f"subfolder:{llm_res.category}/{subcat}",
             "cascade:stage2_04a",
             f"escalate_reason:{reason}",
             f"stage1_pred:{fast_res.category}@{fast_res.confidence:.2f}",
@@ -429,83 +518,31 @@ class HybridCascadeClassifier(BaseClassifier):
             conflict_with=llm_res.conflict_with,
         )
 
-    def _route_record(self, record: FileRecord, fast_res: ClassificationResult) -> ClassificationResult:
-        if self.correction_mem.entries:
-            vec = self.fast_clf._embed_record(record)
-            hit = self.correction_mem.query(record, vec)
-            if hit is not None:
-                self.correction_hits += 1
-                return ClassificationResult(
-                    file_path=record.path,
-                    category=hit["category"],
-                    confidence=round(hit["similarity"], 4),
-                    tags=[f"subfolder:{hit['subfolder']}", "cascade:stage0_user_correction"],
-                    matched_by="05_cascade_user_correction",
-                    needs_review=False,
-                )
-
-        ext = (record.extension or "").lower()
-        if (
-            self.use_vision_for_sparse_images
-            and ext in llm_mod.IMAGE_EXTS
-            and len((record.extracted_text or "").strip()) < 150
-        ):
-            vis_res = self._classify_image_with_vision(record)
-            if vis_res is not None:
-                self.vision_count += 1
-                return vis_res
-
-        img_res = self._screenshot_guardrail(record)
-        if img_res is not None:
-            return img_res
-
-        reason = self._should_escalate(fast_res, record)
-        if reason is None:
-            sub = predict_subfolder(fast_res.category, record)
-            tags = list(fast_res.tags or []) + [f"subfolder:{sub}", "cascade:stage1_03d"]
-            return ClassificationResult(
-                file_path=fast_res.file_path,
-                category=fast_res.category,
-                confidence=fast_res.confidence,
-                tags=tags,
-                matched_by="05_cascade_stage1_03d",
-                needs_review=fast_res.needs_review,
-                conflict_with=fast_res.conflict_with,
-            )
-
-        self.escalated_count += 1
-        llm_res = self.llm_clf.classify(record)
-        sub = predict_subfolder(llm_res.category, record)
-        tags = list(llm_res.tags or []) + [
-            f"subfolder:{sub}",
-            "cascade:stage2_04a",
-            f"escalate_reason:{reason}",
-            f"stage1_pred:{fast_res.category}@{fast_res.confidence:.2f}",
-        ]
-        return ClassificationResult(
-            file_path=llm_res.file_path,
-            category=llm_res.category,
-            confidence=llm_res.confidence,
-            tags=tags,
-            matched_by="05_cascade_stage2_04a",
-            needs_review=llm_res.needs_review,
-            conflict_with=llm_res.conflict_with,
-        )
+    def classify(self, record: FileRecord) -> ClassificationResult:
+        # Identical execution path to classify_batch()
+        return self.classify_batch([record])[0]
 
     def classify_batch(self, records: List[FileRecord]) -> List[ClassificationResult]:
+        if not records:
+            return []
         self.escalated_count = 0
         self.vision_count = 0
+        self.vision_api_calls = 0
         self.correction_hits = 0
         t0 = time.perf_counter()
-        stage1_results = self.fast_clf.classify_batch(records) if hasattr(self.fast_clf, "classify_batch") else [self.fast_clf.classify(r) for r in records]
+        stage1_results = (
+            self.fast_clf.classify_batch(records)
+            if hasattr(self.fast_clf, "classify_batch")
+            else [self.fast_clf.classify(r) for r in records]
+        )
         results = [self._route_record(r, f_res) for r, f_res in zip(records, stage1_results)]
         elapsed = time.perf_counter() - t0
-        pct = (100.0 * self.escalated_count / len(records)) if records else 0.0
-        est_cold_sec = len(records) * 0.12 + self.escalated_count * 5.01
-        print(
-            f"[05_hybrid_cascade] {len(records)} files in {elapsed:.2f}s (batched+cached) | "
-            f"Stage-1 (03D): {len(records) - self.escalated_count} ({100.0 - pct:.1f}%) | "
-            f"Stage-2 (04A): {self.escalated_count} ({pct:.1f}%) | "
-            f"Est. cold runtime: {est_cold_sec:.0f}s (~{est_cold_sec / max(1, len(records)):.2f}s/file vs 5.01s/file pure 04A)"
-        )
+        if len(records) > 1:
+            pct = 100.0 * self.escalated_count / len(records)
+            print(
+                f"[{self.name}] {len(records)} files in {elapsed:.2f}s | "
+                f"Stage-1 (03D): {len(records) - self.escalated_count - self.vision_count} | "
+                f"Stage-2A (04A): {self.escalated_count} ({pct:.1f}%) | "
+                f"Stage-2B (Vision): {self.vision_count} (cold API calls: {self.vision_api_calls})"
+            )
         return results
