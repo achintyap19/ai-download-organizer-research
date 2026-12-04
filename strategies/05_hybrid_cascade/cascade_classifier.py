@@ -216,6 +216,7 @@ class UserCorrectionMemory:
             {
                 "sha256": record.sha256 or "",
                 "name": record.name,
+                "extension": (record.extension or "").lower(),
                 "category": corrected_category,
                 "subcategory": sub,
                 "embedding": vec,
@@ -225,10 +226,9 @@ class UserCorrectionMemory:
             self.store_path.parent.mkdir(parents=True, exist_ok=True)
             joblib.dump(self.entries, self.store_path)
 
-    def query(self, record: FileRecord, embedding: np.ndarray, sim_threshold: float = 0.84) -> Optional[dict]:
+    def query(self, record: FileRecord, embedding: np.ndarray, sim_threshold: float = 0.935) -> Optional[dict]:
         if not self.entries:
             return None
-        # Guard against empty/None sha256 collisions
         if record.sha256:
             for e in self.entries:
                 if e.get("sha256") and e["sha256"] == record.sha256:
@@ -237,10 +237,14 @@ class UserCorrectionMemory:
         if norm == 0:
             return None
         q = (embedding / norm).astype(np.float32)
+        rec_ext = (record.extension or "").lower()
         best_sim = -1.0
         best_entry = None
         for e in self.entries:
+            e_ext = (e.get("extension") or "").lower()
             sim = float(np.dot(q, e["embedding"]))
+            if e_ext and rec_ext and e_ext != rec_ext and sim < 0.96:
+                continue
             if sim > best_sim:
                 best_sim = sim
                 best_entry = e
