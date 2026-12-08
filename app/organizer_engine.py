@@ -87,8 +87,11 @@ class LocalFileOrganizerEngine:
         return scanner_mod.FileRecord(
             path=str(file_path.resolve()),
             name=file_path.name,
+            stem=file_path.stem,
             extension=ext,
             size_bytes=st.st_size,
+            created_at=datetime.fromtimestamp(st.st_ctime, timezone.utc).isoformat(),
+            modified_at=datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(),
             sha256=scanner_mod.compute_file_sha256(file_path),
             extracted_text=text,
             extraction_status=status,
