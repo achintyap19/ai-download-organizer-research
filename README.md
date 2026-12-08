@@ -1,6 +1,28 @@
-﻿# AI-Driven Downloads Folder Organizer — Comparative Strategy Benchmark
+# AI-Driven Downloads Folder Organizer — Comparative Strategy Benchmark
 
 An empirical systems and machine learning research project evaluating **five architectural paradigms** for automated, safe, and content-aware organization of unstructured local `Downloads` directories.
+
+---
+
+## Quick Start: Run the Offline Web App (Windows)
+
+The production organizer implements **Strategy 05-Vision** (`03D` `multilingual-e5-small` + `04A` local Ollama `qwen3.5:4b` + Vision VLM + 70-subcategory taxonomy + online `UserCorrectionMemory`).
+
+1. **Prerequisites:** Install Python 3.11+ and [Ollama](https://ollama.com/), then pull the local model once:
+   ```powershell
+   ollama pull qwen3.5:4b
+   ```
+2. **One-Click Launch:** Double-click **`launch_organizer.bat`** (or run `.\.venv\Scripts\python.exe -m app.web_ui`) to enforce `HF_HUB_OFFLINE=1` and open **`http://127.0.0.1:8501`**.
+3. **Preview, Review & Move:**
+   - Enter any local folder path and click **Scan & Preview** (supports live MB/GB progress tracking and a `<1s` **Fast Mode** that skips LLM escalation).
+   - Low-confidence files are held in the **Uncertain / Review Queue**; reassigning any category updates `UserCorrectionMemory` immediately.
+   - Click **Confirm & Move Ready Files** to organize into `Organized/<Category>/<Subcategory>/`, or **Undo Last Move** to revert the last batch cleanly.
+4. **CLI Usage:**
+   ```powershell
+   .\.venv\Scripts\python.exe -m app.cli scan "C:\Users\achin\Downloads"
+   ```
+
+---
 
 ## Research Objective
 Compare deterministic, statistical, semantic, and generative classification pipelines on a **locked, non-templated real-world ground-truth corpus** (`N = 96` unique files deduplicated by SHA-256: `n = 85` blind test files across 7 core domains + `n = 11` disjoint files for $k=2$ few-shot adaptation) across **Overall Accuracy**, **Auto-Move Accuracy**, **Manual Review Queue %**, **Unflagged Wrong Moves**, **Macro F1**, and **Latency**.
@@ -63,7 +85,7 @@ Evaluated strictly as a black-box benchmark (zero test-set inspection; all train
 | **Strategy 05** (`03D -> 04A` Batched Cascade, `t=0.62`) | **Native 14-cat** | `83.4%` | `92.4%` (`89.9-94.3%`) | `94.2%` (`552`) | **`6.4%`** | `32` (`5.4%`) | `84.4%` *(14 cats)* |
 | **Strategy 05-Vision** (`03D -> 04A + Vision VLM + Subfolders`) | **Native 14-cat** | **`83.7%`** | **`92.7%`** (`90.3-94.5%`) | **`94.6%`** (`552`) | **`6.4%`** | **`30` (`5.1%`)** | `84.5%` *(14 cats)* |
 
-See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/02c_purpose_first_ml_analysis.md`](docs/02c_purpose_first_ml_analysis.md), [`docs/03_dense_embeddings_analysis.md`](docs/03_dense_embeddings_analysis.md), [`docs/04_local_llm_analysis.md`](docs/04_local_llm_analysis.md), and [`docs/05_hybrid_cascade_analysis.md`](docs/05_hybrid_cascade_analysis.md) for the full group, source, flag, and error breakdowns across Strategies 01?04.
+See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/02c_purpose_first_ml_analysis.md`](docs/02c_purpose_first_ml_analysis.md), [`docs/03_dense_embeddings_analysis.md`](docs/03_dense_embeddings_analysis.md), [`docs/04_local_llm_analysis.md`](docs/04_local_llm_analysis.md), and [`docs/05_hybrid_cascade_analysis.md`](docs/05_hybrid_cascade_analysis.md) for the full group, source, flag, and error breakdowns across Strategies 01–05.
 
 ---
 
@@ -77,6 +99,12 @@ See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/0
 
 ## Repository Structure
 ```text
+├── launch_organizer.bat                   # One-click Windows offline launcher (sets HF_HUB_OFFLINE=1 & opens UI)
+├── cascade_classifier.py                  # Root export of Strategy 05-Vision hybrid cascade & 70 subcategories
+├── app/
+│   ├── organizer_engine.py                # Per-file scanner wrapper, mini-batch planner, move & undo engine
+│   ├── web_ui.py                          # Offline dark-mode HTTP UI with live AJAX MB/GB progress bar
+│   └── cli.py                             # Command-line scan/organize/undo entrypoint
 ├── docs/
 │   ├── 01_rule_based_analysis.md          # Strategy 01 architectural review, operational safety & audit report
 │   └── 02_ml_analysis.md                  # Strategy 02A vs 02B multi-modal ML & rigor audit analysis
@@ -106,6 +134,7 @@ See [`docs/01_rule_based_analysis.md`](docs/01_rule_based_analysis.md), [`docs/0
 └── tests/
     ├── test_fault_tolerance.py            # Corrupt PDF, encrypted PDF & out-of-taxonomy fallback tests
     └── test_executor_rollback.py          # Post-move edit & rename rollback safety tests
+```
 
 ---
 
