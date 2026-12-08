@@ -81,13 +81,18 @@ class LocalFileOrganizerEngine:
             return scanner_mod.scan_file(file_path)
         if hasattr(scanner_mod, "_scan_file"):
             return scanner_mod._scan_file(file_path)
-        # Fallback: scan parent directory filtered to this file
-        recs = scanner_mod.scan_directory(file_path.parent)
-        resolved = file_path.resolve()
-        for r in recs:
-            if Path(r.path).resolve() == resolved:
-                return r
-        raise RuntimeError(f"Could not scan file: {file_path}")
+        st = file_path.stat()
+        ext = file_path.suffix.lower()
+        text, status = scanner_mod.extract_document_content(file_path, use_ocr=True)
+        return scanner_mod.FileRecord(
+            path=str(file_path.resolve()),
+            name=file_path.name,
+            extension=ext,
+            size_bytes=st.st_size,
+            sha256=scanner_mod.compute_file_sha256(file_path),
+            extracted_text=text,
+            extraction_status=status,
+        )
 
     def scan_and_plan(
         self,
