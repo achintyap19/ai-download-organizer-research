@@ -160,7 +160,7 @@ def extract_document_content(path: Path, use_ocr: bool = True, max_chars: int = 
 
                 if use_ocr and len(doc) > 0:
                     ocr_parts = []
-                    for page in doc[:2]:
+                    for page in doc[:3]:
                         pix = page.get_pixmap(dpi=150)
                         ocr_text = _run_ocr_on_image_bytes(pix.tobytes("png"))
                         if ocr_text.strip():

@@ -114,18 +114,39 @@ class LocalFileOrganizerEngine:
 
         self._records_by_path = {str(Path(r.path).resolve()): r for r in records}
 
-        # Stage B (50% -> 100% of bar): Classify per file via Rules + e5-small + Ollama LLM/VLM
+        # Stage B (50% -> 100% of bar): Classify in mini-batches of 16 for vectorized e5-small speed + live progress
         results = []
         classified_bytes = 0
         half_bytes = total_bytes // 2
-        for idx, (rec, f_size) in enumerate(zip(records, sizes)):
+        batch_size = 16
+        for start in range(0, len(records), batch_size):
+            chunk_recs = records[start : start + batch_size]
+            chunk_sizes = sizes[start : start + batch_size]
             if progress_cb:
-                progress_cb(idx, total_files, half_bytes + (classified_bytes // 2), total_bytes, "Classifying", rec.name)
-            res = self.clf.fast_clf.classify(rec) if self.fast_only else self.clf.classify(rec)
-            results.append(res)
-            classified_bytes += f_size
+                progress_cb(
+                    start,
+                    total_files,
+                    half_bytes + (classified_bytes // 2),
+                    total_bytes,
+                    "Classifying batch",
+                    f"{chunk_recs[0].name} (+{len(chunk_recs)-1} more)" if len(chunk_recs) > 1 else chunk_recs[0].name,
+                )
+            chunk_res = (
+                self.clf.fast_clf.classify_batch(chunk_recs)
+                if self.fast_only
+                else self.clf.classify_batch(chunk_recs)
+            )
+            results.extend(chunk_res)
+            classified_bytes += sum(chunk_sizes)
             if progress_cb:
-                progress_cb(idx + 1, total_files, half_bytes + (classified_bytes // 2), total_bytes, "Classifying", rec.name)
+                progress_cb(
+                    min(total_files, start + len(chunk_recs)),
+                    total_files,
+                    half_bytes + (classified_bytes // 2),
+                    total_bytes,
+                    "Classifying batch",
+                    chunk_recs[-1].name,
+                )
 
         if progress_cb:
             progress_cb(total_files, total_files, total_bytes, total_bytes, "Done", "")
