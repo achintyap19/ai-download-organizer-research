@@ -158,16 +158,11 @@ def extract_document_content(path: Path, use_ocr: bool = True, max_chars: int = 
                 if len(clean_text) >= 30:
                     return clean_text[:max_chars], "NATIVE_TEXT"
 
-                if use_ocr and len(doc) > 0:
-                    ocr_parts = []
-                    for page in doc[:3]:
-                        pix = page.get_pixmap(dpi=150)
-                        ocr_text = _run_ocr_on_image_bytes(pix.tobytes("png"))
-                        if ocr_text.strip():
-                            ocr_parts.append(ocr_text.strip())
-                    combined_ocr = "\n".join(ocr_parts).strip()
-                    if combined_ocr:
-                        return combined_ocr[:max_chars], "OCR_USED"
+                if use_ocr and len(doc) > 0 and path.stat().st_size <= 15 * 1024 * 1024:
+                    pix = doc[0].get_pixmap(dpi=100)
+                    ocr_text = _run_ocr_on_image_bytes(pix.tobytes("png")).strip()
+                    if ocr_text:
+                        return ocr_text[:max_chars], "OCR_USED"
                 return clean_text[:max_chars], "EMPTY_OR_SCANNED"
 
         if ext == ".docx":
