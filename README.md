@@ -12,16 +12,21 @@ The production organizer implements **Strategy 05-Vision** (`03D` `multilingual-
    ```powershell
    ollama pull qwen3.5:4b
    ```
-2. **One-Click Launch:** Double-click **`launch_organizer.bat`** (or run `.\.venv\Scripts\python.exe -m app.web_ui`) to enforce `HF_HUB_OFFLINE=1` and open **`http://127.0.0.1:8501`**.
-3. **Preview, Review & Move:**
+2. **First-Time Environment & Offline Model Cache (One-Time):**
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\pip.exe install -r requirements.txt
+   .\.venv\Scripts\python.exe -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('intfloat/multilingual-e5-small')"
+   ```
+3. **One-Click Launch (100% Offline):** Double-click **`launch_organizer.bat`** (or run `.\.venv\Scripts\python.exe -m app.web_ui`) to enforce `HF_HUB_OFFLINE=1` and open **`http://127.0.0.1:8501`**.
+4. **Preview, Review & Move:**
    - Enter any local folder path and click **Scan & Preview** (supports live MB/GB progress tracking and a `<1s` **Fast Mode** that skips LLM escalation).
    - Low-confidence files are held in the **Uncertain / Review Queue**; reassigning any category updates `UserCorrectionMemory` immediately.
    - Click **Confirm & Move Ready Files** to organize into `Organized/<Category>/<Subcategory>/`, or **Undo Last Move** to revert the last batch cleanly.
-4. **CLI Usage:**
+5. **CLI Usage:**
    ```powershell
-   .\.venv\Scripts\python.exe -m app.cli scan "C:\Users\achin\Downloads"
+   .\.venv\Scripts\python.exe -m app.cli scan "C:\Users\<username>\Downloads"
    ```
-
 ---
 
 ## Research Objective
