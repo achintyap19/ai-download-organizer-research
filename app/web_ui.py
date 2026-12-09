@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import secrets
 import json
 import threading
 import urllib.parse
@@ -20,6 +21,7 @@ ENGINE = LocalFileOrganizerEngine(use_vision=False, fast_only=False)
 TARGET_FOLDER: str = str((Path.home() / "Downloads").resolve())
 CURRENT_PLAN: List[PlannedItem] = []
 STATUS_BANNER: str = ""
+CSRF_TOKEN: str = secrets.token_urlsafe(32)
 
 SCAN_LOCK = threading.Lock()
 SCAN_STATE: Dict[str, object] = {
@@ -166,7 +168,7 @@ def _render_item_row(item: PlannedItem, is_review: bool = False) -> str:
         <code class="dest-code" title="{html.escape(dest_preview)}">{html.escape(dest_preview)}</code>
       </td>
       <td class="col-action">
-        <form method="post" action="/override" class="override-form">
+        <form method="post" action="/override" class="override-form"><input type="hidden" name="csrf_token" value="{CSRF_TOKEN}" />
           <input type="hidden" name="item_id" value="{item.item_id}" />
           <select name="category" class="select-input cat-select" data-row="{item.item_id}" onchange="syncSubcategories(this)" aria-label="Category">
             {''.join(cat_options)}
@@ -925,7 +927,7 @@ def render_html() -> str:
         <p class="hero-desc">
           Runs a local hybrid cascade (E5-small embeddings + Qwen3.5-4B) to preview file routing before touching disk.
         </p>
-        <form method="post" action="/scan" class="scan-form">
+        <form method="post" action="/scan" class="scan-form"><input type="hidden" name="csrf_token" value="{CSRF_TOKEN}" />
           <div class="input-row">
             <input type="text" name="folder" value="{html.escape(TARGET_FOLDER)}" class="folder-input" placeholder="C:\\Users\\<username>\\Downloads" required />
             <button type="submit" class="btn btn-primary" {"disabled" if is_running else ""}>Scan &amp; Preview</button>
@@ -965,12 +967,12 @@ def render_html() -> str:
         </div>
 
         <div class="exec-bar">
-          <form method="post" action="/confirm_move" style="margin:0;">
+          <form method="post" action="/confirm_move" style="margin:0;"><input type="hidden" name="csrf_token" value="{CSRF_TOKEN}" />
             <button type="submit" class="btn btn-primary" {"disabled" if (is_running or not ready_items) else ""}>
               Confirm &amp; Move ({len(ready_items)})
             </button>
           </form>
-          <form method="post" action="/undo" style="margin:0;">
+          <form method="post" action="/undo" style="margin:0;"><input type="hidden" name="csrf_token" value="{CSRF_TOKEN}" />
             <button type="submit" class="btn btn-secondary" {"disabled" if is_running else ""}>
               Undo Last Move
             </button>
@@ -1071,8 +1073,16 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         global TARGET_FOLDER, CURRENT_PLAN
+        origin = self.headers.get("Origin", "")
+        if origin and not (origin.startswith("http://127.0.0.1") or origin.startswith("http://localhost")):
+            self.send_error(403, "Forbidden cross-origin POST")
+            return
         length = int(self.headers.get("Content-Length", "0"))
         form = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8"))
+        token = form.get("csrf_token", [""])[0]
+        if not secrets.compare_digest(token, CSRF_TOKEN):
+            self.send_error(403, "Invalid or missing CSRF token")
+            return
 
         if self.path == "/scan":
             folder = form.get("folder", [TARGET_FOLDER])[0].strip()

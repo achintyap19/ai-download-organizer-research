@@ -1,4 +1,4 @@
-﻿.venv/
+.venv/
 __pycache__/
 *.pyc
 *.db
@@ -18,3 +18,9 @@ datasets/__MACOSX/
 datasets/train_14cat_corpus.pkl
 datasets/ml_train_real/
 datasets/real_wild_downloads/
+
+# Local model caches, personal correction memory & undo logs
+**/artifacts/*.joblib
+**/artifacts/*.pkl
+user_corrections.joblib
+.organizer_history.json

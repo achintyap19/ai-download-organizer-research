@@ -1,4 +1,5 @@
-﻿from __future__ import annotations
+import os
+from __future__ import annotations
 
 import base64
 import hashlib
@@ -66,29 +67,29 @@ TAXONOMY_SUBCATEGORY_RULES: Dict[str, List[Tuple[str, str]]] = {
         (r"doc|pdf|notes|report|files", "Document_Bundle"),
     ],
     "Career_Jobs": [
-        (r"cover[\s_-]?letter|dear\s+hiring|application\s+for", "Cover_Letter"),
+        (r"offer[\s_-]?letter|appointment[\s_-]?letter|ctc|joining\s+date|pleased\s+to\s+offer", "Offer_Appointment_Letter"),
         (r"relieving|experience[\s_-]?letter|service\s+certificate", "Experience_Relieving_Letter"),
+        (r"resume|curriculum\s*vitae|\bcv\b|work\s+experience|technical\s+skills", "Resume_CV"),
+        (r"cover[\s_-]?letter|dear\s+hiring|application\s+for\s+the\s+position", "Cover_Letter"),
         (r"interview|coding\s+test|assessment|hackerrank|leetcode", "Interview_Assessment"),
-        (r"job\s+description|jd\b|responsibilities|qualifications|role\s+overview", "Job_Description"),
-        (r"offer[\s_-]?letter|appointment|ctc|joining\s+date", "Offer_Appointment_Letter"),
-        (r"resume|curriculum\s*vitae|\bcv\b|education|skills|work\s+experience", "Resume_CV"),
+        (r"job\s+description|\bjd\b|responsibilities|qualifications|role\s+overview", "Job_Description"),
     ],
     "Data_Code": [
         (r"\.(json|yaml|yml|toml|ini|env|xml|cfg|conf)$|config|settings", "Config"),
-        (r"\.(csv|tsv|parquet|xlsx|sql|db)$|dataset|rows|columns|schema", "Dataset"),
+        (r"\.(csv|tsv|parquet|xlsx|xls|sql|db)$|dataset|rows|columns|schema", "Dataset"),
         (r"\.ipynb$|jupyter|nbformat|cells", "Notebook"),
         (r"\.(py|java|cpp|c|js|ts|go|rs|sh|html|css)$|def\s+|import\s+|class\s+|function\s+", "Source_Code"),
     ],
     "Finance_Money": [
-        (r"bank|statement|account\s+summary|opening\s+balance|closing\s+balance|ifsc", "Bank_Statement"),
-        (r"budget|expense|ledger|monthly\s+spend|cashflow", "Budget_Expense"),
-        (r"insurance|policy\s+no|premium|sum\s+insured|claim|lic\b", "Insurance"),
-        (r"loan|emi|mutual\s+fund|sip\b|demat|portfolio|stock|equity|interest\s+rate", "Investment_Loan"),
+        (r"fee[\s_-]?receipt|tuition\s+fee|receipt|gpay|google\s+pay|phonepe|paytm|upi|neft|imps|transaction\s+id|paid\s+to|payment\s+successful", "Receipt_Payment"),
         (r"salary\s*slip|payslip|earnings|deductions|basic\s+pay|hra|pf\b", "Salary_Slip"),
         (r"tax|itr\b|form\s*16|tds\b|assessment\s+year|income\s+tax|challan\s*280", "Tax_Document"),
         (r"electricity|water\s+bill|gas\s+bill|broadband|postpaid|utility|meter\s+no", "Utility_Bill"),
-        (r"receipt|upi|neft|imps|transaction\s+id|paid|payment\s+successful", "Receipt_Payment"),
+        (r"insurance|policy\s+no|premium|sum\s+insured|claim|lic\b", "Insurance"),
         (r"invoice|gstin|tax\s*invoice|bill\s+to|subtotal|total\s+amount", "Invoice_Bill"),
+        (r"bank\s+statement|account\s+statement|opening\s+balance|closing\s+balance|ifsc", "Bank_Statement"),
+        (r"loan|emi|mutual\s+fund|sip\b|demat|portfolio|stock|equity|interest\s+rate", "Investment_Loan"),
+        (r"budget|expense|ledger|monthly\s+spend|cashflow", "Budget_Expense"),
     ],
     "Health_Medical": [
         (r"discharge\s+summary|admitted|admission|hospitalization", "Discharge_Summary"),
@@ -280,7 +281,7 @@ class HybridCascadeClassifier(BaseClassifier):
             model_name=ollama_model,
             tag=ollama_tag,
         )
-        store = correction_store_path or (REPO_ROOT / "strategies/05_hybrid_cascade/artifacts/user_corrections.joblib")
+        store = correction_store_path or (Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "LocalAIFileOrganizer" / "user_corrections.joblib")
         self.correction_mem = UserCorrectionMemory(store)
         self.vision_cache_path = REPO_ROOT / "strategies/05_hybrid_cascade/artifacts/vision_ocr_cache.joblib"
         self.vision_cache: dict = joblib.load(self.vision_cache_path) if self.vision_cache_path.exists() else {}
@@ -436,6 +437,46 @@ class HybridCascadeClassifier(BaseClassifier):
         vec = self._fallback_encoder.encode([text_repr], normalize_embeddings=True)[0]
         return np.asarray(vec, dtype=np.float32)
 
+    def _classify_with_qwen_subcat(self, record: FileRecord) -> ClassificationResult:
+        base_res = self.llm_clf.classify(record)
+        valid_subs = [s for _, s in TAXONOMY_SUBCATEGORY_RULES.get(base_res.category, [])]
+        default_s = DEFAULT_SUBCATEGORY.get(base_res.category, "Miscellaneous")
+        if default_s not in valid_subs:
+            valid_subs.append(default_s)
+        chosen_sub = next((t.split(":", 1)[1] for t in (base_res.tags or []) if t.startswith("subcategory:")), "")
+        if chosen_sub not in valid_subs:
+            try:
+                import requests as _req
+                prompt = (
+                    f"File: {record.name}\nCategory: {base_res.category}\n"
+                    f"Snippet: {(record.extracted_text or '')[:600]}\n"
+                    f"Pick the single best subcategory from {valid_subs}. "
+                    f'Reply ONLY with JSON: {{"subcategory": "<choice>"}}'
+                )
+                resp = _req.post(
+                    "http://127.0.0.1:11434/api/generate",
+                    json={"model": self.llm_clf.model_name, "prompt": prompt, "stream": False, "format": "json"},
+                    timeout=12,
+                )
+                if resp.ok:
+                    raw_sub = json.loads(resp.json().get("response", "{}")).get("subcategory", "")
+                    if raw_sub in valid_subs:
+                        chosen_sub = raw_sub
+            except Exception:
+                pass
+        if chosen_sub not in valid_subs:
+            chosen_sub = predict_taxonomy_subcategory(base_res.category, record)
+        tags = [t for t in (base_res.tags or []) if not t.startswith("subcategory:")] + [f"subcategory:{chosen_sub}"]
+        return ClassificationResult(
+            file_path=base_res.file_path,
+            category=base_res.category,
+            confidence=base_res.confidence,
+            tags=tags,
+            matched_by=base_res.matched_by,
+            needs_review=base_res.needs_review,
+            conflict_with=base_res.conflict_with,
+        )
+
     def _route_record(self, record: FileRecord, fast_res: ClassificationResult) -> ClassificationResult:
         self._file_key_hash(record)
 
@@ -472,6 +513,28 @@ class HybridCascadeClassifier(BaseClassifier):
         if img_res is not None:
             return img_res
 
+        # Domain disambiguation guardrail: academic timetables/attendance & personal certificates
+        hay_guard = f"{record.name} {(record.extracted_text or '')[:800]}".lower()
+        if re.search(r"\b(timetable|time[\s_-]?table|attendance[\s_-]?shortage|attendance|sem[\s_-]?[1-8]|semester|syllabus)\b", hay_guard):
+            subcat = predict_taxonomy_subcategory("Study_Learning", record)
+            return ClassificationResult(
+                file_path=record.path,
+                category="Study_Learning",
+                confidence=0.86,
+                tags=[f"subcategory:{subcat}", f"subfolder:Study_Learning/{subcat}", "guardrail:academic_admin"],
+                matched_by="05_cascade_domain_guardrail",
+                needs_review=False,
+            )
+        if re.search(r"\b(income[\s_-]?certificate|caste[\s_-]?certificate|domicile[\s_-]?certificate|birth[\s_-]?certificate|bonafide)\b", hay_guard):
+            return ClassificationResult(
+                file_path=record.path,
+                category="Personal_IDs_Records",
+                confidence=0.88,
+                tags=["subcategory:Certificate", "subfolder:Personal_IDs_Records/Certificate", "guardrail:personal_certificate"],
+                matched_by="05_cascade_domain_guardrail",
+                needs_review=False,
+            )
+
         # Stage 1: Accept confident 03D prediction
         reason = self._should_escalate(fast_res, record)
         if reason is None:
@@ -491,9 +554,9 @@ class HybridCascadeClassifier(BaseClassifier):
                 conflict_with=fast_res.conflict_with,
             )
 
-        # Stage 2A: Selective escalation to 04A (qwen3.5:4b-8k)
+        # Stage 2A: Selective escalation to 04A (qwen3.5:4b-8k) with joint category + subcategory prediction
         self.escalated_count += 1
-        llm_res = self.llm_clf.classify(record)
+        llm_res = self._classify_with_qwen_subcat(record)
 
         # Pure internal Stage-1 + Stage-2 ensemble rescue (no external test CSVs)
         if (
@@ -517,7 +580,7 @@ class HybridCascadeClassifier(BaseClassifier):
                 needs_review=False,
             )
 
-        subcat = predict_taxonomy_subcategory(llm_res.category, record)
+        subcat = next((t.split(":", 1)[1] for t in (llm_res.tags or []) if t.startswith("subcategory:")), "") or predict_taxonomy_subcategory(llm_res.category, record)
         tags = list(llm_res.tags or []) + [
             f"subcategory:{subcat}",
             f"subfolder:{llm_res.category}/{subcat}",

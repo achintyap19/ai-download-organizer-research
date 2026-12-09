@@ -259,38 +259,47 @@ class LocalFileOrganizerEngine:
 
         moved_records: List[dict] = []
         skipped_review: List[str] = []
+        batch_entry = {
+            "batch_id": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
+            "moved_count": 0,
+            "moves": moved_records,
+        }
 
-        for item in plan:
-            src = Path(item.source_path)
-            if not src.exists():
-                continue
-            if item.needs_review and not include_review:
-                skipped_review.append(item.filename)
-                continue
-
-            dest = self._unique_destination(dest_root / item.category / item.subcategory / item.filename)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(dest))
-            moved_records.append(
-                {
-                    "filename": item.filename,
-                    "from": str(src),
-                    "to": str(dest),
-                    "category": item.category,
-                    "subcategory": item.subcategory,
-                    "user_overridden": item.user_overridden,
-                }
-            )
-
-        if moved_records:
-            history.append(
-                {
-                    "batch_id": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
-                    "moved_count": len(moved_records),
-                    "moves": moved_records,
-                }
-            )
+        def _flush_history() -> None:
+            if not moved_records:
+                return
+            batch_entry["moved_count"] = len(moved_records)
+            if not history or history[-1].get("batch_id") != batch_entry["batch_id"]:
+                history.append(batch_entry)
+            else:
+                history[-1] = batch_entry
             history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
+
+        try:
+            for item in plan:
+                src = Path(item.source_path)
+                if not src.exists():
+                    continue
+                if item.needs_review and not include_review:
+                    skipped_review.append(item.filename)
+                    continue
+
+                dest = self._unique_destination(dest_root / item.category / item.subcategory / item.filename)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dest))
+                moved_records.append(
+                    {
+                        "filename": item.filename,
+                        "from": str(src),
+                        "to": str(dest),
+                        "category": item.category,
+                        "subcategory": item.subcategory,
+                        "user_overridden": item.user_overridden,
+                    }
+                )
+                _flush_history()
+        finally:
+            _flush_history()
 
         return {
             "moved_count": len(moved_records),
@@ -311,6 +320,7 @@ class LocalFileOrganizerEngine:
 
         last_batch = history.pop()
         restored = 0
+        renamed_conflicts = 0
         created_dirs = set()
 
         for entry in reversed(last_batch.get("moves", [])):
@@ -320,7 +330,13 @@ class LocalFileOrganizerEngine:
                 created_dirs.add(cur.parent)
                 created_dirs.add(cur.parent.parent)
                 orig.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(cur), str(orig))
+                restore_target = orig
+                if restore_target.exists():
+                    restore_target = self._unique_destination(
+                        orig.parent / f"{orig.stem}_restored{orig.suffix}"
+                    )
+                    renamed_conflicts += 1
+                shutil.move(str(cur), str(restore_target))
                 restored += 1
 
         dest_root = target_dir / "Organized"
@@ -333,6 +349,7 @@ class LocalFileOrganizerEngine:
         history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
         return {
             "restored_count": restored,
+            "renamed_conflicts": renamed_conflicts,
             "batch_id": last_batch.get("batch_id", ""),
             "remaining_batches": len(history),
         }

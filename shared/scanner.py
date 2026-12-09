@@ -79,6 +79,8 @@ def _canonical_rank(record: FileRecord) -> Tuple[int, int, float]:
 def detect_exact_duplicates(records: List[FileRecord]) -> Dict[str, List[FileRecord]]:
     by_size: Dict[int, List[FileRecord]] = defaultdict(list)
     for rec in records:
+        if not getattr(rec, 'sha256', ''):
+            rec.sha256 = compute_file_sha256(rec.path)
         if rec.size_bytes > 0:
             by_size[rec.size_bytes].append(rec)
 
