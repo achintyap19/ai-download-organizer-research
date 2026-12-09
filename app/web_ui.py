@@ -925,7 +925,7 @@ def render_html() -> str:
         </p>
         <form method="post" action="/scan" class="scan-form">
           <div class="input-row">
-            <input type="text" name="folder" value="{html.escape(TARGET_FOLDER)}" class="folder-input" placeholder="C:\Users\<username>\Downloads" required />
+            <input type="text" name="folder" value="{html.escape(TARGET_FOLDER)}" class="folder-input" placeholder="C:\\Users\\<username>\\Downloads" required />
             <button type="submit" class="btn btn-primary" {"disabled" if is_running else ""}>Scan &amp; Preview</button>
           </div>
           <div class="options-row">
