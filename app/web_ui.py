@@ -183,8 +183,8 @@ def _render_item_row(item: PlannedItem, is_review: bool = False) -> str:
 
 def render_html() -> str:
     g = ENGINE.group_plan(CURRENT_PLAN)
-    ready_items: List[PlannedItem] = g["ready"]  # type: ignore[assignment]
-    review_items: List[PlannedItem] = g["review"]  # type: ignore[assignment]
+    ready_items: List[PlannedItem] = g.get("ready_items", g.get("ready", []))  # type: ignore[assignment]
+    review_items: List[PlannedItem] = g.get("review_items", g.get("review", []))  # type: ignore[assignment]
     cat_counts: Dict[str, int] = g["category_counts"]  # type: ignore[assignment]
 
     with SCAN_LOCK:
