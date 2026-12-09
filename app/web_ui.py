@@ -9,11 +9,12 @@ from pathlib import Path
 from typing import Dict, List
 
 from app.organizer_engine import LocalFileOrganizerEngine, PlannedItem
-from strategies.05_hybrid_cascade.cascade_classifier import (
-    DEFAULT_SUBCATEGORY,
-    TAXONOMY_SUBCATEGORY_RULES,
-    VALID_CATEGORIES,
-)
+import importlib
+
+_cc = importlib.import_module("strategies.05_hybrid_cascade.cascade_classifier")
+DEFAULT_SUBCATEGORY = _cc.DEFAULT_SUBCATEGORY
+TAXONOMY_SUBCATEGORY_RULES = _cc.TAXONOMY_SUBCATEGORY_RULES
+VALID_CATEGORIES = _cc.VALID_CATEGORIES
 
 ENGINE = LocalFileOrganizerEngine(use_vision=False, fast_only=False)
 TARGET_FOLDER: str = str((Path.home() / "Downloads").resolve())
