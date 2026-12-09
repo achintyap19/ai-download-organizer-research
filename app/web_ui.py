@@ -156,11 +156,11 @@ def _render_item_row(item: PlannedItem, is_review: bool = False) -> str:
     <tr id="{row_id}">
       <td class="col-file">
         <div class="file-name" title="{html.escape(item.filename)}">{html.escape(item.filename)}</div>
-        <div class="file-meta" title="{html.escape(item.reason)}">{html.escape(item.reason)}</div>
+        <div class="file-meta" title="{html.escape(str(getattr(item, 'explanation', None) or getattr(item, 'rationale', None) or getattr(item, 'source_path', '') or ''))}">{html.escape(str(getattr(item, 'explanation', None) or getattr(item, 'rationale', None) or getattr(item, 'source_path', '') or ''))}</div>
       </td>
       <td class="col-conf">
         <span class="badge {badge_cls}">{conf_pct}</span>
-        <div class="stage-tag">{html.escape(item.stage)}</div>
+        <div class="stage-tag">{html.escape(str(getattr(item, 'stage', '') or ''))}</div>
       </td>
       <td class="col-dest">
         <code class="dest-code" title="{html.escape(dest_preview)}">{html.escape(dest_preview)}</code>
