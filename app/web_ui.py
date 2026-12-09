@@ -118,7 +118,7 @@ def _run_scan_worker(folder_str: str) -> None:
         g = ENGINE.group_plan(plan)
         STATUS_BANNER = (
             f"Scanned {len(plan)} files ({_fmt_size(stats['total_bytes'])}) in '{folder_str}' — "
-            f"{g['ready_count']} ready to move, {g['review_count']} queued for review."
+            f"{len(ready_items)} ready to move, {len(review_items)} queued for review."
         )
         with SCAN_LOCK:
             SCAN_STATE["running"] = False
@@ -183,9 +183,11 @@ def _render_item_row(item: PlannedItem, is_review: bool = False) -> str:
 
 def render_html() -> str:
     g = ENGINE.group_plan(CURRENT_PLAN)
-    ready_items: List[PlannedItem] = g.get("ready_items", g.get("ready", []))  # type: ignore[assignment]
-    review_items: List[PlannedItem] = g.get("review_items", g.get("review", []))  # type: ignore[assignment]
-    cat_counts: Dict[str, int] = g["category_counts"]  # type: ignore[assignment]
+    ready_items: List[PlannedItem] = [it for it in CURRENT_PLAN if not getattr(it, "needs_review", False)]
+    review_items: List[PlannedItem] = [it for it in CURRENT_PLAN if getattr(it, "needs_review", False)]
+    cat_counts: Dict[str, int] = {}
+    for it in CURRENT_PLAN:
+        cat_counts[it.category] = cat_counts.get(it.category, 0) + 1
 
     with SCAN_LOCK:
         is_running = bool(SCAN_STATE["running"])
@@ -953,11 +955,11 @@ def render_html() -> str:
             </div>
             <div class="metric-box">
               <div class="metric-label">Ready</div>
-              <div class="metric-val">{g['ready_count']}</div>
+              <div class="metric-val">{len(ready_items)}</div>
             </div>
             <div class="metric-box">
               <div class="metric-label">Review</div>
-              <div class="metric-val">{g['review_count']}</div>
+              <div class="metric-val">{len(review_items)}</div>
             </div>
           </div>
         </div>
