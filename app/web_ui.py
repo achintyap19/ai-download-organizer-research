@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import html
 import json
@@ -9,7 +9,11 @@ from pathlib import Path
 from typing import Dict, List
 
 from app.organizer_engine import LocalFileOrganizerEngine, PlannedItem
-from cascade_classifier import VALID_CATEGORIES
+from strategies.05_hybrid_cascade.cascade_classifier import (
+    DEFAULT_SUBCATEGORY,
+    TAXONOMY_SUBCATEGORY_RULES,
+    VALID_CATEGORIES,
+)
 
 ENGINE = LocalFileOrganizerEngine(use_vision=False, fast_only=False)
 TARGET_FOLDER: str = str((Path.home() / "Downloads").resolve())
@@ -28,6 +32,39 @@ SCAN_STATE: Dict[str, object] = {
     "scanned_bytes": 0,
     "total_bytes": 0,
 }
+
+
+def _build_subcategory_map() -> Dict[str, List[str]]:
+    mapping: Dict[str, List[str]] = {}
+    for cat in sorted(VALID_CATEGORIES):
+        subs: List[str] = []
+        rules = TAXONOMY_SUBCATEGORY_RULES.get(cat, [])
+        if isinstance(rules, dict):
+            subs.extend(str(k) for k in rules.keys())
+        elif isinstance(rules, (list, tuple)):
+            for entry in rules:
+                if isinstance(entry, dict) and "subcategory" in entry:
+                    subs.append(str(entry["subcategory"]))
+                elif isinstance(entry, (list, tuple)) and len(entry) >= 1:
+                    subs.append(str(entry[0]))
+                elif isinstance(entry, str):
+                    subs.append(entry)
+        default_sub = DEFAULT_SUBCATEGORY.get(cat, "General")
+        if default_sub and default_sub not in subs:
+            subs.append(default_sub)
+        if "General" not in subs:
+            subs.append("General")
+        seen = set()
+        deduped = []
+        for s in subs:
+            if s and s not in seen:
+                seen.add(s)
+                deduped.append(s)
+        mapping[cat] = deduped
+    return mapping
+
+
+CATEGORY_SUBCATEGORIES: Dict[str, List[str]] = _build_subcategory_map()
 
 
 def _fmt_size(num_bytes: int) -> str:
@@ -80,7 +117,7 @@ def _run_scan_worker(folder_str: str) -> None:
         g = ENGINE.group_plan(plan)
         STATUS_BANNER = (
             f"Scanned {len(plan)} files ({_fmt_size(stats['total_bytes'])}) in '{folder_str}' — "
-            f"{g['ready_count']} ready to move, {g['review_count']} in review queue."
+            f"{g['ready_count']} ready to move, {g['review_count']} queued for review."
         )
         with SCAN_LOCK:
             SCAN_STATE["running"] = False
@@ -94,32 +131,49 @@ def _run_scan_worker(folder_str: str) -> None:
 
 
 def _render_item_row(item: PlannedItem, is_review: bool = False) -> str:
-    cat_opts = "".join(
-        f'<option value="{c}" {"selected" if c == item.category else ""}>{c}</option>'
-        for c in sorted(VALID_CATEGORIES)
-    )
-    badge = (
-        '<span style="background:#451a03;color:#fbbf24;border:1px solid #92400e;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;">Needs Review</span>'
-        if is_review
-        else (
-            '<span style="background:#172554;color:#60a5fa;border:1px solid #1d4ed8;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;">User Fixed</span>'
-            if item.user_overridden
-            else '<span style="background:#052e16;color:#4ade80;border:1px solid #166534;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;">Ready</span>'
-        )
-    )
+    sorted_cats = sorted(VALID_CATEGORIES)
+    cat_options = []
+    for c in sorted_cats:
+        sel = " selected" if c == item.category else ""
+        cat_options.append(f'<option value="{html.escape(c)}"{sel}>{html.escape(c)}</option>')
+
+    sub_list = list(CATEGORY_SUBCATEGORIES.get(item.category, ["General"]))
+    if item.subcategory and item.subcategory not in sub_list:
+        sub_list.insert(0, item.subcategory)
+
+    sub_options = []
+    for s in sub_list:
+        sel = " selected" if s == item.subcategory else ""
+        sub_options.append(f'<option value="{html.escape(s)}"{sel}>{html.escape(s)}</option>')
+
+    conf_pct = f"{item.confidence * 100:.0f}%"
+    badge_cls = "badge-warn" if is_review else "badge-ok"
+    row_id = f"row-{item.item_id}"
+    dest_preview = f"Organized/{item.category}/{item.subcategory}/"
+
     return f"""
-    <tr>
-      <td style="padding:9px 12px;border-bottom:1px solid #334155;font-weight:500;color:#f1f5f9;">{html.escape(item.filename)}</td>
-      <td style="padding:9px 12px;border-bottom:1px solid #334155;color:#94a3b8;font-size:13px;">{_fmt_size(item.size_bytes)}</td>
-      <td style="padding:9px 12px;border-bottom:1px solid #334155;"><code style="background:#0f172a;color:#38bdf8;padding:2px 6px;border-radius:4px;font-size:13px;">Organized/{html.escape(item.category)}/{html.escape(item.subcategory)}/</code></td>
-      <td style="padding:9px 12px;border-bottom:1px solid #334155;color:#e2e8f0;">{item.confidence:.2f}</td>
-      <td style="padding:9px 12px;border-bottom:1px solid #334155;">{badge}</td>
-      <td style="padding:9px 12px;border-bottom:1px solid #334155;font-size:12px;color:#94a3b8;">{html.escape(item.matched_by)}</td>
-      <td style="padding:9px 12px;border-bottom:1px solid #334155;">
-        <form method="POST" action="/override" style="display:flex;gap:6px;margin:0;">
+    <tr id="{row_id}">
+      <td class="col-file">
+        <div class="file-name" title="{html.escape(item.filename)}">{html.escape(item.filename)}</div>
+        <div class="file-meta" title="{html.escape(item.reason)}">{html.escape(item.reason)}</div>
+      </td>
+      <td class="col-conf">
+        <span class="badge {badge_cls}">{conf_pct}</span>
+        <div class="stage-tag">{html.escape(item.stage)}</div>
+      </td>
+      <td class="col-dest">
+        <code class="dest-code" title="{html.escape(dest_preview)}">{html.escape(dest_preview)}</code>
+      </td>
+      <td class="col-action">
+        <form method="post" action="/override" class="override-form">
           <input type="hidden" name="item_id" value="{item.item_id}" />
-          <select name="category" style="padding:4px 6px;background:#0f172a;color:#f1f5f9;border:1px solid #475569;border-radius:4px;font-size:13px;">{cat_opts}</select>
-          <button type="submit" style="padding:4px 10px;background:#2563eb;color:white;border:none;border-radius:4px;cursor:pointer;font-size:13px;font-weight:500;">Apply &amp; Learn</button>
+          <select name="category" class="select-input cat-select" data-row="{item.item_id}" onchange="syncSubcategories(this)" aria-label="Category">
+            {''.join(cat_options)}
+          </select>
+          <select name="subcategory" id="sub-{item.item_id}" class="select-input sub-select" aria-label="Subcategory">
+            {''.join(sub_options)}
+          </select>
+          <button type="submit" class="btn btn-secondary btn-sm">Apply</button>
         </form>
       </td>
     </tr>
@@ -127,212 +181,857 @@ def _render_item_row(item: PlannedItem, is_review: bool = False) -> str:
 
 
 def render_html() -> str:
-    grouped = ENGINE.group_plan(CURRENT_PLAN)
-    ready_by_cat = grouped["ready_by_category"]
-    review_items = grouped["review_items"]
-    ready_count = grouped["ready_count"]
-    review_count = grouped["review_count"]
-    mem_count = len(ENGINE.clf.correction_mem.entries)
-    total_plan_bytes = sum(x.size_bytes for x in CURRENT_PLAN)
+    g = ENGINE.group_plan(CURRENT_PLAN)
+    ready_items: List[PlannedItem] = g["ready"]  # type: ignore[assignment]
+    review_items: List[PlannedItem] = g["review"]  # type: ignore[assignment]
+    cat_counts: Dict[str, int] = g["category_counts"]  # type: ignore[assignment]
 
     with SCAN_LOCK:
-        is_scanning = bool(SCAN_STATE["running"])
+        is_running = bool(SCAN_STATE["running"])
         s_files = int(SCAN_STATE["scanned_files"])
         t_files = int(SCAN_STATE["total_files"])
         s_bytes = int(SCAN_STATE["scanned_bytes"])
         t_bytes = int(SCAN_STATE["total_bytes"])
+        phase = str(SCAN_STATE["phase"])
+        cur_file = str(SCAN_STATE["current_file"])
 
-    banner = (
-        f'<div style="background:#172554;border:1px solid #1d4ed8;color:#93c5fd;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-weight:500;">{html.escape(STATUS_BANNER)}</div>'
-        if (STATUS_BANNER and not is_scanning)
-        else ""
-    )
+    pct = int((s_bytes / t_bytes) * 100) if t_bytes > 0 else (int((s_files / t_files) * 100) if t_files > 0 else 0)
+    pct = max(0, min(100, pct))
+    mem_count = len(ENGINE.clf.correction_mem.entries)
 
-    progress_box = f"""
-    <div id="progressBox" style="display:{"block" if is_scanning else "none"};background:#1e293b;border:1px solid #3b82f6;border-radius:10px;padding:16px;margin-bottom:20px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:14px;">
-        <strong id="progPhase" style="color:#60a5fa;">Initializing scan...</strong>
-        <span id="progStats" style="color:#e2e8f0;font-weight:600;">{s_files} / {t_files} files &bull; {_fmt_size(s_bytes)} / {_fmt_size(t_bytes)}</span>
-      </div>
-      <div style="width:100%;height:14px;background:#0f172a;border-radius:999px;overflow:hidden;border:1px solid #334155;">
-        <div id="progBar" style="width:0%;height:100%;background:linear-gradient(90deg,#2563eb,#38bdf8);transition:width 0.2s ease;"></div>
-      </div>
-      <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:12px;color:#94a3b8;">
-        <span id="progFile">Waiting...</span>
-        <span id="progPct">0%</span>
-      </div>
-    </div>
-    """
-
-    review_section = ""
-    if review_items and not is_scanning:
-        r_rows = "".join(_render_item_row(x, is_review=True) for x in review_items)
-        review_section = f"""
-        <div style="background:#1e293b;border:1px solid #b45309;border-radius:10px;margin-bottom:24px;overflow:hidden;">
-          <div style="padding:12px 16px;background:#451a03;border-bottom:1px solid #b45309;display:flex;justify-content:space-between;align-items:center;">
-            <strong style="color:#fbbf24;">Uncertain / Review Queue ({review_count} files — held back from automatic move)</strong>
-            <span style="font-size:12px;color:#fcd34d;">Assign a category to move &amp; save to Correction Memory</span>
-          </div>
-          <table style="width:100%;border-collapse:collapse;text-align:left;font-size:14px;">
-            <thead style="background:#0f172a;color:#cbd5e1;font-size:12px;">
-              <tr>
-                <th style="padding:8px 12px;">File</th>
-                <th style="padding:8px 12px;">Size</th>
-                <th style="padding:8px 12px;">Suggested Folder</th>
-                <th style="padding:8px 12px;">Conf</th>
-                <th style="padding:8px 12px;">Status</th>
-                <th style="padding:8px 12px;">Engine</th>
-                <th style="padding:8px 12px;">Change Category</th>
-              </tr>
-            </thead>
-            <tbody>{r_rows}</tbody>
-          </table>
+    banner_html = ""
+    if STATUS_BANNER:
+        banner_html = f"""
+        <div class="status-banner" role="status">
+          <span class="status-dot"></span>
+          <span>{html.escape(STATUS_BANNER)}</span>
         </div>
         """
 
-    cat_sections = []
-    if not is_scanning:
-        for cat, items in ready_by_cat.items():
-            cat_bytes = sum(x.size_bytes for x in items)
-            rows = "".join(_render_item_row(x, is_review=False) for x in items)
-            cat_sections.append(
-                f"""
-                <div style="background:#1e293b;border:1px solid #334155;border-radius:10px;margin-bottom:16px;overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,0.25);">
-                  <div style="padding:10px 16px;background:#0f172a;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;">
-                    <strong style="font-size:15px;color:#f8fafc;">{html.escape(cat)}</strong>
-                    <span style="background:#334155;color:#e2e8f0;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;">{len(items)} file(s) &bull; {_fmt_size(cat_bytes)}</span>
-                  </div>
-                  <table style="width:100%;border-collapse:collapse;text-align:left;font-size:14px;">
-                    <thead style="background:#162032;color:#94a3b8;font-size:12px;">
-                      <tr>
-                        <th style="padding:8px 12px;">File</th>
-                        <th style="padding:8px 12px;">Size</th>
-                        <th style="padding:8px 12px;">Destination Subfolder</th>
-                        <th style="padding:8px 12px;">Conf</th>
-                        <th style="padding:8px 12px;">Status</th>
-                        <th style="padding:8px 12px;">Engine</th>
-                        <th style="padding:8px 12px;">Change Category</th>
-                      </tr>
-                    </thead>
-                    <tbody>{rows}</tbody>
-                  </table>
-                </div>
-                """
-            )
+    progress_display = "block" if is_running else "none"
+    progress_html = f"""
+    <div id="progressCard" class="card progress-card" style="display:{progress_display};">
+      <div class="progress-top">
+        <div>
+          <div class="eyebrow">ACTIVE PIPELINE</div>
+          <div id="progPhase" class="progress-title">{html.escape(phase or 'Scanning directory...')}</div>
+        </div>
+        <div id="progStats" class="progress-stats">{s_files} / {t_files} files ({_fmt_size(s_bytes)} / {_fmt_size(t_bytes)})</div>
+      </div>
+      <div class="progress-track">
+        <div id="progFill" class="progress-fill" style="width:{pct}%;"></div>
+      </div>
+      <div id="progFile" class="progress-file">{html.escape(cur_file)}</div>
+    </div>
+    """
 
-    empty_state = (
-        '<div style="background:#1e293b;border:1px dashed #475569;border-radius:10px;padding:36px;text-align:center;color:#94a3b8;">Enter a local folder path above and click <strong style="color:#f1f5f9;">Scan &amp; Preview</strong> to inspect files offline.</div>'
-        if (not CURRENT_PLAN and not is_scanning)
-        else ""
-    )
+    pills_html = ""
+    if cat_counts:
+        pills = [
+            f'<span class="cat-pill"><span class="cat-pill-name">{html.escape(k)}</span><span class="cat-pill-num">{v}</span></span>'
+            for k, v in sorted(cat_counts.items())
+        ]
+        pills_html = f'<div class="pill-strip">{"".join(pills)}</div>'
+
+    review_section = ""
+    if review_items:
+        rows = "".join(_render_item_row(it, is_review=True) for it in review_items)
+        review_section = f"""
+        <section class="card table-card">
+          <div class="section-head">
+            <div>
+              <div class="eyebrow">02 &mdash; HUMAN-IN-THE-LOOP REVIEW</div>
+              <h2 class="section-title">Uncertain files held back ({len(review_items)})</h2>
+              <p class="section-sub">Adjust category or subcategory below. Every override updates Correction Memory immediately.</p>
+            </div>
+            <span class="badge badge-warn">Held from auto-move</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-file">File &amp; Signal</th>
+                  <th class="col-conf">Confidence</th>
+                  <th class="col-dest">Destination Path</th>
+                  <th class="col-action">Category &amp; Subcategory</th>
+                </tr>
+              </thead>
+              <tbody>{rows}</tbody>
+            </table>
+          </div>
+        </section>
+        """
+
+    ready_section = ""
+    if ready_items:
+        rows = "".join(_render_item_row(it, is_review=False) for it in ready_items)
+        ready_section = f"""
+        <section class="card table-card">
+          <div class="section-head">
+            <div>
+              <div class="eyebrow">03 &mdash; VERIFIED CLASSIFICATION PLAN</div>
+              <h2 class="section-title">Ready to organize ({len(ready_items)})</h2>
+              <p class="section-sub">High-confidence items routed via Strategy 05-Vision hybrid cascade.</p>
+            </div>
+            <span class="badge badge-ok">Ready</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-file">File &amp; Signal</th>
+                  <th class="col-conf">Confidence</th>
+                  <th class="col-dest">Destination Path</th>
+                  <th class="col-action">Category &amp; Subcategory</th>
+                </tr>
+              </thead>
+              <tbody>{rows}</tbody>
+            </table>
+          </div>
+        </section>
+        """
+
+    empty_state = ""
+    if not CURRENT_PLAN and not is_running:
+        empty_state = """
+        <section class="card empty-card">
+          <div class="eyebrow">DRY-RUN PREVIEW</div>
+          <h2 class="section-title">No files queued in preview yet.</h2>
+          <p class="section-sub">Enter a local directory path above and run <strong>Scan &amp; Preview</strong> to inspect proposed folders before moving anything on disk.</p>
+        </section>
+        """
+
+    vision_checked = " checked" if getattr(ENGINE.clf, "use_vision_for_sparse_images", False) else ""
+    fast_checked = " checked" if ENGINE.fast_only else ""
+    subcat_json = json.dumps(CATEGORY_SUBCATEGORIES)
 
     return f"""<!DOCTYPE html>
-<html style="color-scheme:dark;">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Local AI File Organizer (v1 — 100% Offline)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FileOrganizer &mdash; Local AI Cascade</title>
+  <style>
+    :root {{
+      --bg: #0b0c0e;
+      --surface: #121417;
+      --surface-2: #171a1f;
+      --border: #22262c;
+      --border-hover: #323842;
+      --text: #f3f4f6;
+      --text-muted: #9ca3af;
+      --text-dim: #6b7280;
+      --accent: #2f81f7;
+      --accent-hover: #3b8bfd;
+      --ok-bg: rgba(34, 197, 94, 0.10);
+      --ok-text: #4ade80;
+      --ok-border: rgba(34, 197, 94, 0.24);
+      --warn-bg: rgba(245, 158, 11, 0.10);
+      --warn-text: #fbbf24;
+      --warn-border: rgba(245, 158, 11, 0.24);
+    }}
+
+    *, *::before, *::after {{
+      box-sizing: border-box;
+    }}
+
+    html, body {{
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }}
+
+    .topbar {{
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 12, 14, 0.88);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }}
+
+    .topbar-inner {{
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }}
+
+    .brand {{
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }}
+
+    .brand-icon {{
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }}
+
+    .brand-dot {{
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+    }}
+
+    .top-meta {{
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--text-muted);
+    }}
+
+    .meta-chip {{
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: var(--text-muted);
+    }}
+
+    .container {{
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 28px 24px 64px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }}
+
+    .hero-grid {{
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 20px;
+      align-items: stretch;
+    }}
+
+    @media (max-width: 960px) {{
+      .hero-grid {{
+        grid-template-columns: 1fr;
+      }}
+    }}
+
+    .card {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+      min-width: 0;
+    }}
+
+    .eyebrow {{
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      margin-bottom: 8px;
+    }}
+
+    .hero-title {{
+      margin: 0 0 8px;
+      font-size: 26px;
+      font-weight: 650;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+    }}
+
+    .hero-title span {{
+      color: var(--accent);
+      font-style: italic;
+      font-weight: 600;
+    }}
+
+    .hero-desc {{
+      margin: 0 0 18px;
+      color: var(--text-muted);
+      font-size: 13.5px;
+      max-width: 58ch;
+    }}
+
+    .scan-form {{
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }}
+
+    .input-row {{
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }}
+
+    .folder-input {{
+      flex: 1 1 320px;
+      min-width: 0;
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s;
+    }}
+
+    .folder-input:focus {{
+      border-color: var(--accent);
+    }}
+
+    .options-row {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }}
+
+    .checks {{
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }}
+
+    .check-label {{
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
+    }}
+
+    .check-label input {{
+      accent-color: var(--accent);
+      width: 14px;
+      height: 14px;
+      margin: 0;
+    }}
+
+    .btn {{
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 40px;
+      padding: 0 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 550;
+      cursor: pointer;
+      border: 1px solid transparent;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }}
+
+    .btn:disabled {{
+      opacity: 0.45;
+      cursor: not-allowed;
+    }}
+
+    .btn-primary {{
+      background: var(--accent);
+      color: #ffffff;
+    }}
+
+    .btn-primary:hover:not(:disabled) {{
+      background: var(--accent-hover);
+    }}
+
+    .btn-secondary {{
+      background: var(--surface-2);
+      border-color: var(--border);
+      color: var(--text);
+    }}
+
+    .btn-secondary:hover:not(:disabled) {{
+      border-color: var(--border-hover);
+      background: #1d2128;
+    }}
+
+    .btn-sm {{
+      height: 32px;
+      padding: 0 11px;
+      font-size: 12px;
+      border-radius: 6px;
+    }}
+
+    .stats-panel {{
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }}
+
+    .metrics-grid {{
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }}
+
+    .metric-box {{
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      min-width: 0;
+    }}
+
+    .metric-label {{
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+      margin-bottom: 4px;
+    }}
+
+    .metric-val {{
+      font-size: 22px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }}
+
+    .exec-bar {{
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-top: 4px;
+      border-top: 1px solid var(--border);
+    }}
+
+    .status-banner {{
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 13px;
+    }}
+
+    .status-dot {{
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex-shrink: 0;
+    }}
+
+    .progress-card {{
+      border-color: rgba(47, 129, 247, 0.35);
+    }}
+
+    .progress-top {{
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }}
+
+    .progress-title {{
+      font-weight: 600;
+      font-size: 14px;
+    }}
+
+    .progress-stats {{
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+    }}
+
+    .progress-track {{
+      width: 100%;
+      height: 6px;
+      background: var(--bg);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }}
+
+    .progress-fill {{
+      height: 100%;
+      background: var(--accent);
+      transition: width 0.25s ease;
+    }}
+
+    .progress-file {{
+      margin-top: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: var(--text-dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }}
+
+    .pill-strip {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }}
+
+    .cat-pill {{
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-muted);
+    }}
+
+    .cat-pill-num {{
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: var(--text);
+      background: var(--surface-2);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }}
+
+    .table-card {{
+      padding: 0;
+      overflow: hidden;
+    }}
+
+    .section-head {{
+      padding: 20px 22px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }}
+
+    .section-title {{
+      margin: 0 0 4px;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }}
+
+    .section-sub {{
+      margin: 0;
+      font-size: 13px;
+      color: var(--text-muted);
+    }}
+
+    .table-wrap {{
+      width: 100%;
+      overflow-x: auto;
+    }}
+
+    .data-table {{
+      width: 100%;
+      min-width: 860px;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }}
+
+    .data-table th {{
+      text-align: left;
+      padding: 10px 16px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+    }}
+
+    .data-table td {{
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }}
+
+    .data-table tbody tr:last-child td {{
+      border-bottom: none;
+    }}
+
+    .data-table tbody tr:hover {{
+      background: rgba(255, 255, 255, 0.015);
+    }}
+
+    .col-file {{ width: 31%; }}
+    .col-conf {{ width: 11%; }}
+    .col-dest {{ width: 25%; }}
+    .col-action {{ width: 33%; }}
+
+    .file-name {{
+      font-weight: 550;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }}
+
+    .file-meta {{
+      font-size: 12px;
+      color: var(--text-dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+    }}
+
+    .badge {{
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      font-weight: 550;
+      border: 1px solid transparent;
+    }}
+
+    .badge-ok {{
+      background: var(--ok-bg);
+      color: var(--ok-text);
+      border-color: var(--ok-border);
+    }}
+
+    .badge-warn {{
+      background: var(--warn-bg);
+      color: var(--warn-text);
+      border-color: var(--warn-border);
+    }}
+
+    .stage-tag {{
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10.5px;
+      color: var(--text-dim);
+      margin-top: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }}
+
+    .dest-code {{
+      display: block;
+      width: 100%;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }}
+
+    .override-form {{
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+    }}
+
+    .select-input {{
+      height: 32px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12px;
+      min-width: 0;
+      outline: none;
+    }}
+
+    .select-input:focus {{
+      border-color: var(--accent);
+    }}
+
+    .cat-select {{
+      flex: 1 1 44%;
+    }}
+
+    .sub-select {{
+      flex: 1 1 44%;
+    }}
+
+    .empty-card {{
+      text-align: center;
+      padding: 44px 24px;
+    }}
+  </style>
 </head>
-<body style="font-family:system-ui,-apple-system,sans-serif;max-width:1260px;margin:28px auto;padding:0 20px;color:#f1f5f9;background:#0f172a;">
-  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;margin-bottom:8px;">
-    <h1 style="margin:0;font-size:24px;color:#f8fafc;">Local AI File Organizer <span style="font-size:13px;background:#052e16;color:#4ade80;border:1px solid #166534;padding:3px 10px;border-radius:999px;vertical-align:middle;">100% Offline</span></h1>
-    <div style="font-size:13px;color:#94a3b8;">Correction Memory: <strong style="color:#f8fafc;">{mem_count}</strong> learned examples</div>
-  </div>
-  <p style="color:#94a3b8;margin-top:0;margin-bottom:18px;font-size:14px;">
-    Hybrid Cascade: Local Rules + <code style="background:#1e293b;color:#38bdf8;padding:2px 6px;border-radius:4px;">multilingual-e5-small</code> &rarr; Local Ollama <code style="background:#1e293b;color:#38bdf8;padding:2px 6px;border-radius:4px;">qwen3.5:4b</code> (+ optional Vision VLM)
-  </p>
-
-  {banner}
-  {progress_box}
-
-  <div style="background:#1e293b;padding:16px;border-radius:10px;border:1px solid #334155;box-shadow:0 2px 6px rgba(0,0,0,0.25);margin-bottom:20px;">
-    <form id="scanForm" method="POST" action="/scan" onsubmit="startAsyncScan(event)" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-      <label style="font-weight:600;font-size:14px;color:#e2e8f0;">Folder:</label>
-      <input type="text" name="folder" value="{html.escape(TARGET_FOLDER)}" style="flex:1;min-width:340px;padding:8px 12px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:6px;font-size:14px;" />
-      <label style="display:flex;align-items:center;gap:5px;font-size:13px;color:#cbd5e1;cursor:pointer;">
-        <input type="checkbox" name="vision" value="1" {"checked" if ENGINE.clf.use_vision_for_sparse_images else ""} /> Vision VLM on sparse images
-      </label>
-      <label style="display:flex;align-items:center;gap:5px;font-size:13px;color:#cbd5e1;cursor:pointer;">
-        <input type="checkbox" name="fast_only" value="1" {"checked" if ENGINE.fast_only else ""} /> Fast Mode (Skip LLM, &lt;1s)
-      </label>
-      <button id="scanBtn" type="submit" {"disabled" if is_scanning else ""} style="padding:8px 18px;background:#3b82f6;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">{"Scanning..." if is_scanning else "Scan & Preview"}</button>
-    </form>
-
-    <div style="display:flex;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid #334155;align-items:center;flex-wrap:wrap;">
-      <form method="POST" action="/confirm_move" style="margin:0;" onsubmit="return confirm('Move {ready_count} ready file(s) into Organized/<Category>/<Subcategory>/?');">
-        <button type="submit" {"disabled" if (ready_count == 0 or is_scanning) else ""} style="padding:8px 18px;background:{"#16a34a" if (ready_count > 0 and not is_scanning) else "#334155"};color:{"white" if (ready_count > 0 and not is_scanning) else "#64748b"};border:none;border-radius:6px;cursor:{"pointer" if (ready_count > 0 and not is_scanning) else "not-allowed"};font-weight:600;font-size:14px;">
-          Confirm &amp; Move Ready Files ({ready_count})
-        </button>
-      </form>
-      <form method="POST" action="/undo" style="margin:0;">
-        <button type="submit" {"disabled" if is_scanning else ""} style="padding:8px 16px;background:#dc2626;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:14px;">
-          Undo Last Move
-        </button>
-      </form>
-      <span style="font-size:13px;color:#94a3b8;">
-        Total Folder Scanned: <strong style="color:#38bdf8;">{_fmt_size(total_plan_bytes)}</strong> |
-        Ready: <strong style="color:#4ade80;">{ready_count}</strong> |
-        Needs Review: <strong style="color:#fbbf24;">{review_count}</strong>
-      </span>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-icon"><span class="brand-dot"></span></span>
+        <span>FileOrganizer</span>
+      </div>
+      <div class="top-meta">
+        <span class="meta-chip">STRATEGY 05-VISION</span>
+        <span class="meta-chip">100% OFFLINE</span>
+        <span class="meta-chip">MEMORY: {mem_count} RULES</span>
+      </div>
     </div>
-  </div>
+  </header>
 
-  {review_section}
-  {"".join(cat_sections)}
-  {empty_state}
+  <main class="container">
+    <div class="hero-grid">
+      <section class="card">
+        <div class="eyebrow">01 &mdash; WORKSPACE SCANNER</div>
+        <h1 class="hero-title">Organize local folders with <span>zero cloud leaks.</span></h1>
+        <p class="hero-desc">
+          Runs a local hybrid cascade (E5-small embeddings + Qwen3.5-4B) to preview file routing before touching disk.
+        </p>
+        <form method="post" action="/scan" class="scan-form">
+          <div class="input-row">
+            <input type="text" name="folder" value="{html.escape(TARGET_FOLDER)}" class="folder-input" placeholder="C:\Users\<username>\Downloads" required />
+            <button type="submit" class="btn btn-primary" {"disabled" if is_running else ""}>Scan &amp; Preview</button>
+          </div>
+          <div class="options-row">
+            <div class="checks">
+              <label class="check-label">
+                <input type="checkbox" name="fast_only"{fast_checked} />
+                <span>Fast Mode (&lt;1s embeddings only)</span>
+              </label>
+              <label class="check-label">
+                <input type="checkbox" name="vision"{vision_checked} />
+                <span>Enable Vision VLM for sparse images</span>
+              </label>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <section class="card stats-panel">
+        <div>
+          <div class="eyebrow">SESSION SUMMARY</div>
+          <div class="metrics-grid">
+            <div class="metric-box">
+              <div class="metric-label">Scanned</div>
+              <div class="metric-val">{len(CURRENT_PLAN)}</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-label">Ready</div>
+              <div class="metric-val">{g['ready_count']}</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-label">Review</div>
+              <div class="metric-val">{g['review_count']}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="exec-bar">
+          <form method="post" action="/confirm_move" style="margin:0;">
+            <button type="submit" class="btn btn-primary" {"disabled" if (is_running or not ready_items) else ""}>
+              Confirm &amp; Move ({len(ready_items)})
+            </button>
+          </form>
+          <form method="post" action="/undo" style="margin:0;">
+            <button type="submit" class="btn btn-secondary" {"disabled" if is_running else ""}>
+              Undo Last Move
+            </button>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    {banner_html}
+    {progress_html}
+    {pills_html}
+    {review_section}
+    {ready_section}
+    {empty_state}
+  </main>
 
   <script>
-    let pollTimer = null;
-    function fmtBytes(b) {{
-      if (b < 1024) return b + " B";
-      if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
-      if (b < 1073741824) return (b / 1048576).toFixed(2) + " MB";
-      return (b / 1073741824).toFixed(2) + " GB";
+    const SUBCAT_MAP = {subcat_json};
+
+    function syncSubcategories(catSelect) {{
+      const rowId = catSelect.getAttribute("data-row");
+      const subSelect = document.getElementById("sub-" + rowId);
+      if (!subSelect) return;
+      const chosenCat = catSelect.value;
+      const options = SUBCAT_MAP[chosenCat] || ["General"];
+      subSelect.innerHTML = "";
+      for (const sub of options) {{
+        const opt = document.createElement("option");
+        opt.value = sub;
+        opt.textContent = sub;
+        subSelect.appendChild(opt);
+      }}
     }}
 
-    function startPolling() {{
-      document.getElementById('progressBox').style.display = 'block';
-      document.getElementById('scanBtn').disabled = true;
-      document.getElementById('scanBtn').innerText = 'Scanning...';
-      if (pollTimer) clearInterval(pollTimer);
-      pollTimer = setInterval(async () => {{
+    (function pollProgress() {{
+      const running = {str(is_running).lower()};
+      if (!running) return;
+      const timer = setInterval(async () => {{
         try {{
-          const r = await fetch('/progress?t=' + Date.now(), {{cache: 'no-store'}});
-          const d = await r.json();
-          const pct = d.total_bytes > 0
-            ? Math.min(100, Math.round((d.scanned_bytes / d.total_bytes) * 100))
-            : (d.total_files > 0 ? Math.min(100, Math.round((d.scanned_files / d.total_files) * 100)) : 0);
-          document.getElementById('progBar').style.width = pct + '%';
-          document.getElementById('progPct').innerText = pct + '%';
-          document.getElementById('progPhase').innerText = d.phase || 'Scanning...';
-          document.getElementById('progStats').innerText =
-            d.scanned_files + ' / ' + d.total_files + ' files \u2022 ' + fmtBytes(d.scanned_bytes) + ' / ' + fmtBytes(d.total_bytes);
-          document.getElementById('progFile').innerText = d.current_file ? ('Current: ' + d.current_file) : 'Processing...';
-          if (!d.running && d.done) {{
-            clearInterval(pollTimer);
-            window.location.href = '/';
+          const res = await fetch("/progress", {{ cache: "no-store" }});
+          const data = await res.json();
+          if (!data.running) {{
+            clearInterval(timer);
+            window.location.reload();
+            return;
           }}
+          const pct = data.total_bytes > 0
+            ? Math.min(100, Math.round((data.scanned_bytes / data.total_bytes) * 100))
+            : (data.total_files > 0 ? Math.min(100, Math.round((data.scanned_files / data.total_files) * 100)) : 0);
+          const fill = document.getElementById("progFill");
+          const phase = document.getElementById("progPhase");
+          const stats = document.getElementById("progStats");
+          const file = document.getElementById("progFile");
+          if (fill) fill.style.width = pct + "%";
+          if (phase && data.phase) phase.textContent = data.phase;
+          if (stats) stats.textContent = `${{data.scanned_files}} / ${{data.total_files}} files (${{pct}}%)`;
+          if (file && data.current_file) file.textContent = data.current_file;
         }} catch (e) {{}}
-      }}, 250);
-    }}
-
-    async function startAsyncScan(ev) {{
-      ev.preventDefault();
-      const formEl = document.getElementById('scanForm');
-      const body = new URLSearchParams(new FormData(formEl));
-      document.getElementById('progPhase').innerText = 'Starting scan...';
-      startPolling();
-      await fetch('/scan', {{
-        method: 'POST',
-        headers: {{'Content-Type': 'application/x-www-form-urlencoded'}},
-        body: body.toString()
-      }});
-    }}
-
-    const activeScan = {"true" if is_scanning else "false"};
-    if (activeScan) {{ startPolling(); }}
+      }}, 700);
+    }})();
   </script>
 </body>
-</html>"""
+</html>
+"""
 
 
 class OrganizerHTTPHandler(BaseHTTPRequestHandler):
@@ -411,8 +1110,14 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
         elif self.path == "/override":
             item_id = int(form.get("item_id", ["-1"])[0])
             new_cat = form.get("category", ["Other"])[0]
+            new_subcat = form.get("subcategory", [""])[0].strip() or None
             try:
-                updated = ENGINE.override_item_category(CURRENT_PLAN, item_id, new_cat)
+                updated = ENGINE.override_item_category(
+                    CURRENT_PLAN,
+                    item_id,
+                    new_cat,
+                    new_subcategory=new_subcat,
+                )
                 self._redirect(
                     f"Updated '{updated.filename}' -> {updated.category}/{updated.subcategory} and saved to Correction Memory ({len(ENGINE.clf.correction_mem.entries)} total)."
                 )
@@ -441,7 +1146,7 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
 def main() -> None:
     host, port = "127.0.0.1", 8501
     server = ThreadingHTTPServer((host, port), OrganizerHTTPHandler)
-    print(f"Local AI File Organizer (v1 Offline + Live Progress Bar) running at http://{host}:{port}")
+    print(f"Local AI File Organizer (Strategy 05-Vision Offline UI) running at http://{host}:{port}")
     print("Press Ctrl+C to stop.")
     server.serve_forever()
 
