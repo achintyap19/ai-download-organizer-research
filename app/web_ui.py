@@ -158,6 +158,7 @@ def _render_item_row(item: PlannedItem, is_review: bool = False) -> str:
     <tr id="{row_id}">
       <td class="col-file">
         <div class="file-name" title="{html.escape(item.filename)}">{html.escape(item.filename)}</div>
+        <div class="file-meta" style="font-size:12px;color:#93c5fd;margin-top:3px;" title="{html.escape(item.explanation or item.matched_by)}">{html.escape(item.explanation or item.matched_by)}</div>
         <div class="file-meta" title="{html.escape(str(getattr(item, 'explanation', None) or getattr(item, 'rationale', None) or getattr(item, 'source_path', '') or ''))}">{html.escape(str(getattr(item, 'explanation', None) or getattr(item, 'rationale', None) or getattr(item, 'source_path', '') or ''))}</div>
       </td>
       <td class="col-conf">
