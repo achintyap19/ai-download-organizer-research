@@ -224,7 +224,13 @@ class UserCorrectionMemory:
             self.rules_path.write_text(json.dumps(self.rule_strikes, indent=2), encoding="utf-8")
 
     def record_rule_strike(self, rule_id: str) -> int:
-        if not rule_id or rule_id in {"user_override", "05_cascade_user_correction", "05_cascade_stage2_04a"}:
+        # Only suppress narrow heuristic/guardrail rules, never the core Stage-1 embedding model itself
+        if not rule_id or rule_id in {
+            "user_override",
+            "05_cascade_user_correction",
+            "05_cascade_stage2_04a",
+            "strategy03d_subproto_knn_hybrid",
+        }:
             return 0
         self.rule_strikes[rule_id] = self.rule_strikes.get(rule_id, 0) + 1
         self._save_rule_strikes()
