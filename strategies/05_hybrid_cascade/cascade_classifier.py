@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import logging
 
 import base64
 import hashlib
@@ -178,13 +179,21 @@ DEFAULT_SUBCATEGORY: Dict[str, str] = {
 }
 
 
-def predict_taxonomy_subcategory(category: str, record: FileRecord) -> str:
-    """Predict exact taxonomy subcategory label (e.g., Invoice_Bill, Lecture_Notes_Slides)."""
+def predict_taxonomy_subcategory_with_reason(category: str, record: FileRecord) -> Tuple[str, str]:
+    """Predict exact taxonomy subcategory label and return (subcategory, human_reason)."""
     haystack = f"{record.name} {(record.extracted_text or '')[:1500]}"
     for pattern, subcat in TAXONOMY_SUBCATEGORY_RULES.get(category, []):
-        if re.search(pattern, haystack, re.IGNORECASE):
-            return subcat
-    return DEFAULT_SUBCATEGORY.get(category, "Miscellaneous")
+        m = re.search(pattern, haystack, re.IGNORECASE)
+        if m:
+            matched_word = m.group(0).strip()
+            return subcat, f"Matched keyword '{matched_word}'"
+    return DEFAULT_SUBCATEGORY.get(category, "Miscellaneous"), "Default subcategory for category"
+
+
+def predict_taxonomy_subcategory(category: str, record: FileRecord) -> str:
+    """Predict exact taxonomy subcategory label (e.g., Invoice_Bill, Lecture_Notes_Slides)."""
+    subcat, _ = predict_taxonomy_subcategory_with_reason(category, record)
+    return subcat
 
 
 class UserCorrectionMemory:
@@ -192,10 +201,53 @@ class UserCorrectionMemory:
 
     def __init__(self, store_path: Optional[Path] = None):
         self.store_path = store_path
+        self.rules_path = store_path.with_name("suppressed_rules.json") if store_path is not None else None
         if store_path is not None and store_path.exists():
-            self.entries: List[dict] = joblib.load(store_path)
+            try:
+                self.entries: List[dict] = joblib.load(store_path)
+            except Exception as exc:
+                logging.warning("Could not load correction memory %s (%s); starting empty.", store_path, exc)
+                self.entries = []
         else:
             self.entries = []
+        self.rule_strikes: Dict[str, int] = {}
+        if self.rules_path is not None and self.rules_path.exists():
+            try:
+                self.rule_strikes = json.loads(self.rules_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                logging.warning("Could not load suppressed_rules.json (%s); resetting strikes.", exc)
+                self.rule_strikes = {}
+
+    def _save_rule_strikes(self) -> None:
+        if self.rules_path is not None:
+            self.rules_path.parent.mkdir(parents=True, exist_ok=True)
+            self.rules_path.write_text(json.dumps(self.rule_strikes, indent=2), encoding="utf-8")
+
+    def record_rule_strike(self, rule_id: str) -> int:
+        if not rule_id or rule_id in {"user_override", "05_cascade_user_correction", "05_cascade_stage2_04a"}:
+            return 0
+        self.rule_strikes[rule_id] = self.rule_strikes.get(rule_id, 0) + 1
+        self._save_rule_strikes()
+        return self.rule_strikes[rule_id]
+
+    def is_rule_suppressed(self, rule_id: str, threshold: int = 2) -> bool:
+        return bool(rule_id) and self.rule_strikes.get(rule_id, 0) >= threshold
+
+    def delete_correction(self, index: int) -> bool:
+        if 0 <= index < len(self.entries):
+            self.entries.pop(index)
+            if self.store_path is not None:
+                self.store_path.parent.mkdir(parents=True, exist_ok=True)
+                joblib.dump(self.entries, self.store_path)
+            return True
+        return False
+
+    def reset_rule_strikes(self, rule_id: Optional[str] = None) -> None:
+        if rule_id is None:
+            self.rule_strikes = {}
+        else:
+            self.rule_strikes.pop(rule_id, None)
+        self._save_rule_strikes()
 
     def reset(self) -> None:
         self.entries = []
@@ -423,6 +475,9 @@ class HybridCascadeClassifier(BaseClassifier):
             return f"low_conf<{self.escalate_conf_threshold:.2f}"
         if self.escalate_semantic_cats and fast_res.category in SEMANTIC_ESCALATION_CATEGORIES:
             return f"semantic_boundary:{fast_res.category}"
+        rule_id = next((t for t in (fast_res.tags or []) if t.startswith(("guardrail:", "fastpath:"))), fast_res.matched_by)
+        if self.correction_mem.is_rule_suppressed(rule_id):
+            return f"suppressed_rule:{rule_id}"
         return None
 
     def embed_record(self, record: FileRecord) -> np.ndarray:
@@ -437,46 +492,6 @@ class HybridCascadeClassifier(BaseClassifier):
             self._fallback_encoder = SentenceTransformer("intfloat/multilingual-e5-small")
         vec = self._fallback_encoder.encode([text_repr], normalize_embeddings=True)[0]
         return np.asarray(vec, dtype=np.float32)
-
-    def _classify_with_qwen_subcat(self, record: FileRecord) -> ClassificationResult:
-        base_res = self.llm_clf.classify(record)
-        valid_subs = [s for _, s in TAXONOMY_SUBCATEGORY_RULES.get(base_res.category, [])]
-        default_s = DEFAULT_SUBCATEGORY.get(base_res.category, "Miscellaneous")
-        if default_s not in valid_subs:
-            valid_subs.append(default_s)
-        chosen_sub = next((t.split(":", 1)[1] for t in (base_res.tags or []) if t.startswith("subcategory:")), "")
-        if chosen_sub not in valid_subs:
-            try:
-                import requests as _req
-                prompt = (
-                    f"File: {record.name}\nCategory: {base_res.category}\n"
-                    f"Snippet: {(record.extracted_text or '')[:600]}\n"
-                    f"Pick the single best subcategory from {valid_subs}. "
-                    f'Reply ONLY with JSON: {{"subcategory": "<choice>"}}'
-                )
-                resp = _req.post(
-                    "http://127.0.0.1:11434/api/generate",
-                    json={"model": self.llm_clf.model_name, "prompt": prompt, "stream": False, "format": "json"},
-                    timeout=12,
-                )
-                if resp.ok:
-                    raw_sub = json.loads(resp.json().get("response", "{}")).get("subcategory", "")
-                    if raw_sub in valid_subs:
-                        chosen_sub = raw_sub
-            except Exception:
-                pass
-        if chosen_sub not in valid_subs:
-            chosen_sub = predict_taxonomy_subcategory(base_res.category, record)
-        tags = [t for t in (base_res.tags or []) if not t.startswith("subcategory:")] + [f"subcategory:{chosen_sub}"]
-        return ClassificationResult(
-            file_path=base_res.file_path,
-            category=base_res.category,
-            confidence=base_res.confidence,
-            tags=tags,
-            matched_by=base_res.matched_by,
-            needs_review=base_res.needs_review,
-            conflict_with=base_res.conflict_with,
-        )
 
     def _route_record(self, record: FileRecord, fast_res: ClassificationResult) -> ClassificationResult:
         self._file_key_hash(record)
@@ -493,7 +508,7 @@ class HybridCascadeClassifier(BaseClassifier):
                     file_path=record.path,
                     category=cat,
                     confidence=round(hit["similarity"], 4),
-                    tags=[f"subcategory:{subcat}", f"subfolder:{cat}/{subcat}", "cascade:stage0_user_correction"],
+                    tags=[f"subcategory:{subcat}", f"subfolder:{cat}/{subcat}", "cascade:stage0_user_correction", "rule:user_correction_memory", "reason:Matched past user correction"],
                     matched_by="05_cascade_user_correction",
                     needs_review=False,
                 )
@@ -514,36 +529,18 @@ class HybridCascadeClassifier(BaseClassifier):
         if img_res is not None:
             return img_res
 
-        # Domain disambiguation guardrail: academic timetables/attendance & personal certificates
-        hay_guard = f"{record.name} {(record.extracted_text or '')[:800]}".lower()
-        if re.search(r"\b(timetable|time[\s_-]?table|attendance[\s_-]?shortage|attendance|sem[\s_-]?[1-8]|semester|syllabus)\b", hay_guard):
-            subcat = predict_taxonomy_subcategory("Study_Learning", record)
-            return ClassificationResult(
-                file_path=record.path,
-                category="Study_Learning",
-                confidence=0.86,
-                tags=[f"subcategory:{subcat}", f"subfolder:Study_Learning/{subcat}", "guardrail:academic_admin"],
-                matched_by="05_cascade_domain_guardrail",
-                needs_review=False,
-            )
-        if re.search(r"\b(income[\s_-]?certificate|caste[\s_-]?certificate|domicile[\s_-]?certificate|birth[\s_-]?certificate|bonafide)\b", hay_guard):
-            return ClassificationResult(
-                file_path=record.path,
-                category="Personal_IDs_Records",
-                confidence=0.88,
-                tags=["subcategory:Certificate", "subfolder:Personal_IDs_Records/Certificate", "guardrail:personal_certificate"],
-                matched_by="05_cascade_domain_guardrail",
-                needs_review=False,
-            )
-
-        # Stage 1: Accept confident 03D prediction
+        # Stage 1: Accept confident 03D prediction (unless its deciding rule was suppressed by user corrections)
         reason = self._should_escalate(fast_res, record)
         if reason is None:
-            subcat = predict_taxonomy_subcategory(fast_res.category, record)
+            subcat, sub_reason = predict_taxonomy_subcategory_with_reason(fast_res.category, record)
+            deciding_rule = next((t for t in (fast_res.tags or []) if t.startswith(("guardrail:", "fastpath:"))), fast_res.matched_by)
+            human_reason = f"Embedding match ({fast_res.confidence:.0%}) · {sub_reason}"
             tags = list(fast_res.tags or []) + [
                 f"subcategory:{subcat}",
                 f"subfolder:{fast_res.category}/{subcat}",
                 "cascade:stage1_03d",
+                f"rule:{deciding_rule}",
+                f"reason:{human_reason}",
             ]
             return ClassificationResult(
                 file_path=fast_res.file_path,
@@ -555,9 +552,9 @@ class HybridCascadeClassifier(BaseClassifier):
                 conflict_with=fast_res.conflict_with,
             )
 
-        # Stage 2A: Selective escalation to 04A (qwen3.5:4b-8k) with joint category + subcategory prediction
+        # Stage 2A: Selective escalation to 04A (qwen3.5:4b-8k) returning both category + subcategory
         self.escalated_count += 1
-        llm_res = self._classify_with_qwen_subcat(record)
+        llm_res = self.llm_clf.classify(record)
 
         # Pure internal Stage-1 + Stage-2 ensemble rescue (no external test CSVs)
         if (
@@ -581,11 +578,23 @@ class HybridCascadeClassifier(BaseClassifier):
                 needs_review=False,
             )
 
-        subcat = next((t.split(":", 1)[1] for t in (llm_res.tags or []) if t.startswith("subcategory:")), "") or predict_taxonomy_subcategory(llm_res.category, record)
-        tags = list(llm_res.tags or []) + [
+        valid_subs = {s for _, s in TAXONOMY_SUBCATEGORY_RULES.get(llm_res.category, [])}
+        valid_subs.add(DEFAULT_SUBCATEGORY.get(llm_res.category, "Miscellaneous"))
+        qwen_sub = next((t.split(":", 1)[1] for t in (llm_res.tags or []) if t.startswith("subcategory:")), "")
+        if qwen_sub in valid_subs:
+            subcat = qwen_sub
+            sub_note = "Qwen3.5 category & subcategory"
+        else:
+            if qwen_sub:
+                logging.info("Qwen returned non-canonical subcategory %r for %s; using keyword rule.", qwen_sub, llm_res.category)
+            subcat, kw_reason = predict_taxonomy_subcategory_with_reason(llm_res.category, record)
+            sub_note = f"Qwen3.5 category · {kw_reason}"
+        tags = [t for t in (llm_res.tags or []) if not t.startswith("subcategory:")] + [
             f"subcategory:{subcat}",
             f"subfolder:{llm_res.category}/{subcat}",
             "cascade:stage2_04a",
+            "rule:05_cascade_stage2_04a",
+            f"reason:Decided by AI ({sub_note})",
             f"escalate_reason:{reason}",
             f"stage1_pred:{fast_res.category}@{fast_res.confidence:.2f}",
         ]

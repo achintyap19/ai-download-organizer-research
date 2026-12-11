@@ -42,6 +42,8 @@ class PlannedItem:
     matched_by: str
     needs_review: bool
     user_overridden: bool = False
+    explanation: str = ""
+    rule_id: str = ""
 
 
 class LocalFileOrganizerEngine:
@@ -165,6 +167,8 @@ class LocalFileOrganizerEngine:
             subcat = next((t.split(":", 1)[1] for t in tags if t.startswith("subcategory:")), "")
             if not subcat:
                 subcat = predict_taxonomy_subcategory(res.category, rec)
+            reason_txt = next((t.split(":", 1)[1] for t in tags if t.startswith("reason:")), "") or f"Classified via {res.matched_by}"
+            rule_txt = next((t.split(":", 1)[1] for t in tags if t.startswith("rule:")), "") or res.matched_by
             plan.append(
                 PlannedItem(
                     item_id=idx,
@@ -179,6 +183,8 @@ class LocalFileOrganizerEngine:
                     matched_by=res.matched_by,
                     needs_review=bool(res.needs_review),
                     user_overridden=False,
+                    explanation=reason_txt,
+                    rule_id=rule_txt,
                 )
             )
         return plan
@@ -209,11 +215,14 @@ class LocalFileOrganizerEngine:
         if rec is not None:
             vec = self.clf.embed_record(rec)
             self.clf.correction_mem.record_correction(rec, vec, new_category, subcat)
+        if target.rule_id:
+            self.clf.correction_mem.record_rule_strike(target.rule_id)
 
         target.category = new_category
         target.subcategory = subcat
         target.confidence = 1.0
         target.matched_by = "user_override"
+        target.explanation = f"User corrected to {new_category}/{subcat}"
         target.needs_review = False
         target.user_overridden = True
         return target

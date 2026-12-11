@@ -1,7 +1,8 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import sys
@@ -66,17 +67,19 @@ Disambiguation rules:
 3. Support English, Hindi, and Hinglish text seamlessly.
 4. Set needs_review=true if the file has no readable text and an uninformative filename, or if two categories are nearly tied.
 
-Return ONLY compact JSON with keys: {"category": str, "confidence": float, "secondary_category": str, "needs_review": bool}. Do not include explanations."""
+Also pick the best canonical subcategory (e.g., Lecture_Notes_Slides, Assignment_Homework, Exam_Paper, Academic_Record, Course_Admin, Research_Paper, Textbook_Ebook, Resume_CV, Cover_Letter, Offer_Appointment_Letter, Invoice_Bill, Receipt_Payment, Bank_Statement, Salary_Slip, Tax_Document, Utility_Bill, Insurance, Investment_Loan, Government_ID, Certificate, Vehicle_Document, Flight_Ticket, Train_Bus_Ticket, Hotel_Booking, Itinerary, Lab_Report, Prescription, Discharge_Summary, Dataset, Source_Code, Config, Notebook, Report_Proposal, Presentation, Contract_Agreement, Meeting_Notes, Screenshot, Photo, Diagram_Chart, Windows_Installer, Document_Bundle, Miscellaneous).
+Return ONLY compact JSON with keys: {"category": str, "subcategory": str, "confidence": float, "secondary_category": str, "needs_review": bool}. Do not include explanations."""
 
 JSON_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
         "category": {"type": "string", "enum": TAXONOMY_CATEGORIES},
+        "subcategory": {"type": "string"},
         "confidence": {"type": "number"},
         "secondary_category": {"type": "string", "enum": TAXONOMY_CATEGORIES},
         "needs_review": {"type": "boolean"},
     },
-    "required": ["category", "confidence", "secondary_category", "needs_review"],
+    "required": ["category", "subcategory", "confidence", "secondary_category", "needs_review"],
     "additionalProperties": False,
 }
 
@@ -161,7 +164,8 @@ class LocalLLMClassifier(BaseClassifier):
         if self.cache_path.exists():
             try:
                 self.cache = joblib.load(self.cache_path)
-            except Exception:
+            except Exception as exc:
+                logging.warning("Failed to load LLM cache %s (%s); starting fresh.", self.cache_path, exc)
                 self.cache = {}
 
     @property
@@ -337,7 +341,7 @@ class LocalLLMClassifier(BaseClassifier):
             file_path=record.path,
             category=cat,
             confidence=round(conf, 4),
-            tags=[f"top2:{sec}", f"backend:{self.backend}", f"model:{self.model_name}"],
+            tags=([f"subcategory:{obj['subcategory'].strip()}"] if str(obj.get("subcategory", "")).strip() else []) + [f"top2:{sec}", f"backend:{self.backend}", f"model:{self.model_name}", "reason:Decided by Qwen3.5 AI"],
             matched_by=self.tag,
             needs_review=needs_review,
             conflict_with=sec if needs_review and sec != cat else None,

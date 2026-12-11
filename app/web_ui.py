@@ -267,6 +267,51 @@ def render_html() -> str:
         </section>
         """
 
+    corr_entries = ENGINE.clf.correction_mem.entries
+    suppressed_rules = {r: cnt for r, cnt in getattr(ENGINE.clf.correction_mem, "rule_strikes", {}).items() if cnt >= 2}
+    corr_rows = []
+    for idx_c, entry in enumerate(corr_entries):
+        c_name = html.escape(str(entry.get("name", "unknown")))
+        c_cat = html.escape(str(entry.get("category", "")))
+        c_sub = html.escape(str(entry.get("subcategory", "")))
+        corr_rows.append(
+            f'<tr>'
+            f'<td style="padding:8px 12px;font-weight:500;">{c_name}</td>'
+            f'<td style="padding:8px 12px;"><span class="badge badge-ok">{c_cat} / {c_sub}</span></td>'
+            f'<td style="padding:8px 12px;text-align:right;">'
+            f'<form method="post" action="/delete_correction" style="margin:0;display:inline;">'
+            f'<input type="hidden" name="csrf_token" value="{CSRF_TOKEN}" />'
+            f'<input type="hidden" name="corr_idx" value="{idx_c}" />'
+            f'<button type="submit" class="btn btn-secondary btn-sm">Remove</button>'
+            f'</form></td></tr>'
+        )
+    suppressed_html = ""
+    if suppressed_rules:
+        rule_badges = " ".join(
+            f'<span class="badge badge-warn">{html.escape(r)} (corrected {cnt}x &rarr; escalated to Qwen)</span>'
+            for r, cnt in sorted(suppressed_rules.items())
+        )
+        suppressed_html = f'<div style="margin-top:12px;font-size:13px;color:var(--muted);">Auto-disabled rules: {rule_badges}</div>'
+
+    corrections_section = f"""
+    <section class="card table-card">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">04 &mdash; LEARNED USER PREFERENCES</div>
+          <h2 class="section-title">Correction Memory ({len(corr_entries)})</h2>
+          <p class="section-sub">Stored locally in %LOCALAPPDATA% (never in Git). Remove any entry below if you want the model to re-evaluate it.</p>
+        </div>
+      </div>
+      {suppressed_html}
+      {
+        '<div class="table-wrap"><table class="data-table"><thead><tr><th>Learned Example File</th><th>Target Folder</th><th style="text-align:right;">Action</th></tr></thead><tbody>'
+        + ''.join(corr_rows)
+        + '</tbody></table></div>'
+        if corr_rows else '<p class="section-sub" style="margin-top:8px;">No manual corrections saved yet. Override any file above to teach the organizer.</p>'
+      }
+    </section>
+    """
+
     ready_section = ""
     if ready_items:
         rows = "".join(_render_item_row(it, is_review=False) for it in ready_items)
@@ -967,7 +1012,7 @@ def render_html() -> str:
         </div>
 
         <div class="exec-bar">
-          <form method="post" action="/confirm_move" style="margin:0;"><input type="hidden" name="csrf_token" value="{CSRF_TOKEN}" />
+          <form method="post" action="/confirm_move" style="margin:0;" onsubmit="return confirm('Move {len(ready_items)} ready file(s) into Organized/?');"><input type="hidden" name="csrf_token" value="{CSRF_TOKEN}" />
             <button type="submit" class="btn btn-primary" {"disabled" if (is_running or not ready_items) else ""}>
               Confirm &amp; Move ({len(ready_items)})
             </button>
@@ -986,6 +1031,7 @@ def render_html() -> str:
     {pills_html}
     {review_section}
     {ready_section}
+    {corrections_section}
     {empty_state}
   </main>
 
@@ -1136,6 +1182,13 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
                 )
             except Exception as exc:
                 self._redirect(f"Override error: {exc}")
+
+        elif self.path == "/delete_correction":
+            idx_c = int(form.get("corr_idx", ["-1"])[0])
+            if ENGINE.clf.correction_mem.delete_correction(idx_c):
+                self._redirect("Removed correction entry from local memory.")
+            else:
+                self._redirect("Correction entry not found.")
 
         elif self.path == "/confirm_move":
             if not CURRENT_PLAN:
