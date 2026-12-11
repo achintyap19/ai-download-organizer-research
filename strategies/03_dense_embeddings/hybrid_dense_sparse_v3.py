@@ -1,8 +1,9 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import hashlib
 import math
 import os
+import logging
 import pickle
 import re
 import sys
@@ -357,6 +358,15 @@ class SubProtoKNNHybridClassifier(BaseClassifier):
     def __init__(self, artifact_path: Optional[Path] = None, encoder: Optional[SentenceTransformer] = None):
         if artifact_path is None:
             artifact_path = REPO_ROOT / "strategies/03_dense_embeddings/artifacts/hybrid_dense_sparse_v3_14cat.joblib"
+        if not artifact_path.exists():
+            corpus_path = REPO_ROOT / "datasets/train_14cat_corpus_v2.pkl"
+            if corpus_path.exists():
+                logging.info("Artifact %s missing; training local gitignored bundle from %s...", artifact_path.name, corpus_path.name)
+                train_and_save(corpus_path=corpus_path, artifact_path=artifact_path)
+            else:
+                logging.warning("Artifact %s and corpus missing; initializing zero-shot prototype fallback.", artifact_path.name)
+                self._init_zeroshot_fallback(encoder)
+                return
         bundle = joblib.load(artifact_path)
         self.model_name: str = bundle["model_name"]
         self.classes: List[str] = bundle["classes"]
@@ -381,8 +391,39 @@ class SubProtoKNNHybridClassifier(BaseClassifier):
     def name(self) -> str:
         return "03d_subproto_knn_hybrid"
 
+    def _init_zeroshot_fallback(self, encoder: Optional[SentenceTransformer] = None) -> None:
+        self.model_name = MODEL_NAME
+        self.classes = sorted(TAXONOMY_CATEGORIES)
+        self.encoder = encoder or SentenceTransformer(self.model_name, device="cpu")
+        proto_texts: List[str] = []
+        proto_class_ids: List[int] = []
+        for c_idx, c_name in enumerate(self.classes):
+            for desc in SUBCATEGORY_PROTOTYPES.get(c_name, [c_name]):
+                proto_texts.append(f"query: {desc}")
+                proto_class_ids.append(c_idx)
+        self.sub_proto_vecs = np.asarray(
+            self.encoder.encode(proto_texts, batch_size=32, show_progress_bar=False, normalize_embeddings=True),
+            dtype=np.float32,
+        )
+        self.sub_proto_class_ids = np.asarray(proto_class_ids, dtype=np.int64)
+        self.ref_embs = self.sub_proto_vecs
+        self.ref_y = self.sub_proto_class_ids
+        self.scaler = None
+        self.dense_clf = None
+        self.sparse_clf = None
+        self.w_dense, self.w_sparse, self.w_knn, self.w_proto = 0.0, 0.0, 0.3, 0.7
+        self.knn_k = 5
+        self.tau = 0.08
+        self.conf_threshold = 0.42
+        self.margin_threshold = 0.08
+
     def _predict_probs(self, records: Sequence[FileRecord]) -> np.ndarray:
         embs = encode_cached_records(self.encoder, records)
+        p_knn = compute_cosine_knn_probs(embs, self.ref_embs, self.ref_y, len(self.classes), k=self.knn_k, tau=self.tau)
+        p_proto = compute_subproto_probs(embs, self.sub_proto_vecs, self.sub_proto_class_ids, len(self.classes), tau=self.tau)
+        if self.dense_clf is None or self.sparse_clf is None or self.scaler is None:
+            return self.w_knn * p_knn + self.w_proto * p_proto
+
         struct_raw = np.asarray([extract_structural_features(r) for r in records], dtype=np.float32)
         X_dense = np.hstack([embs, self.scaler.transform(struct_raw)])
         p_dense = self.dense_clf.predict_proba(X_dense)
@@ -394,8 +435,6 @@ class SubProtoKNNHybridClassifier(BaseClassifier):
             if cls_name in cls_map:
                 p_sparse[:, cls_map[cls_name]] = p_sparse_raw[:, src_col]
 
-        p_knn = compute_cosine_knn_probs(embs, self.ref_embs, self.ref_y, len(self.classes), k=self.knn_k, tau=self.tau)
-        p_proto = compute_subproto_probs(embs, self.sub_proto_vecs, self.sub_proto_class_ids, len(self.classes), tau=self.tau)
         return self.w_dense * p_dense + self.w_sparse * p_sparse + self.w_knn * p_knn + self.w_proto * p_proto
 
     def _to_result(self, r: FileRecord, probs: np.ndarray) -> ClassificationResult:
