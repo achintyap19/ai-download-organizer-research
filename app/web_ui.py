@@ -292,7 +292,7 @@ def render_html() -> str:
             f'<span class="badge badge-warn">{html.escape(r)} (corrected {cnt}x &rarr; escalated to Qwen)</span>'
             for r, cnt in sorted(suppressed_rules.items())
         )
-        suppressed_html = f'<div style="margin-top:12px;font-size:13px;color:var(--muted);">Auto-disabled rules: {rule_badges}</div>'
+        suppressed_html = f'<div style="padding:14px 22px 0;font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:8px;"><span>Auto-disabled rules:</span>{rule_badges}</div>'
 
     corrections_section = f"""
     <section class="card table-card">
@@ -308,7 +308,7 @@ def render_html() -> str:
         '<div class="table-wrap"><table class="data-table"><thead><tr><th>Learned Example File</th><th>Target Folder</th><th style="text-align:right;">Action</th></tr></thead><tbody>'
         + ''.join(corr_rows)
         + '</tbody></table></div>'
-        if corr_rows else '<p class="section-sub" style="margin-top:8px;">No manual corrections saved yet. Override any file above to teach the organizer.</p>'
+        if corr_rows else '<p class="section-sub" style="padding:14px 22px 20px;margin:0;">No manual corrections saved yet. Override any file above to teach the organizer.</p>'
       }
     </section>
     """
