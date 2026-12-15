@@ -137,7 +137,7 @@ class LocalLLMClassifier(BaseClassifier):
         api_key: Optional[str] = None,
         tag: str = "04a_ollama_qwen35_4b",
         conf_threshold: float = 0.65,
-        timeout_sec: float = 60.0,
+        timeout_sec: float = 35.0,
     ):
         self.backend = backend.lower().strip()
         self.model_name = model_name
@@ -199,6 +199,7 @@ class LocalLLMClassifier(BaseClassifier):
                 "stream": False,
                 "think": False,
                 "format": JSON_SCHEMA,
+                "keep_alive": "10m",
                 "options": {"temperature": 0.0, "num_predict": 160},
             }
             headers = {"Content-Type": "application/json"}
@@ -243,9 +244,14 @@ class LocalLLMClassifier(BaseClassifier):
                 last_err = RuntimeError(f"HTTP {exc.code}: {err_body or exc.reason}")
                 wait = 15.0 * (attempt + 1) if exc.code == 429 else 2.0 * (attempt + 1)
                 time.sleep(wait)
+            except TimeoutError as exc:
+                last_err = exc
+                break
             except Exception as exc:
                 last_err = exc
-                time.sleep(2.0 * (attempt + 1))
+                if "timed out" in str(exc).lower():
+                    break
+                time.sleep(1.5 * (attempt + 1))
         raise RuntimeError(f"LLM call failed after 3 attempts ({self.backend}/{self.model_name}): {last_err}")
 
     def _short_circuit(self, r: FileRecord) -> Optional[ClassificationResult]:

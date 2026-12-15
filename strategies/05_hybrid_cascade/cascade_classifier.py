@@ -701,9 +701,25 @@ class HybridCascadeClassifier(BaseClassifier):
         # Identical execution path to classify_batch()
         return self.classify_batch([record])[0]
 
+    def _warmup_ollama(self) -> None:
+        if getattr(self, "_ollama_warmed", False) or self.llm_clf.backend != "ollama":
+            return
+        try:
+            req = urllib.request.Request(
+                f"{self.llm_clf.base_url}/api/generate",
+                data=json.dumps({"model": self.llm_clf.model_name, "prompt": "", "keep_alive": "10m", "stream": False}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=45):
+                pass
+            self._ollama_warmed = True
+        except Exception as exc:
+            logging.warning("Ollama warmup skipped (%s); will use fallback if unreachable.", exc)
+
     def classify_batch(self, records: List[FileRecord]) -> List[ClassificationResult]:
         if not records:
             return []
+        self._warmup_ollama()
         self.escalated_count = 0
         self.vision_count = 0
         self.vision_api_calls = 0
