@@ -48,8 +48,8 @@ def _build_subcategory_map() -> Dict[str, List[str]]:
             for entry in rules:
                 if isinstance(entry, dict) and "subcategory" in entry:
                     subs.append(str(entry["subcategory"]))
-                elif isinstance(entry, (list, tuple)) and len(entry) >= 1:
-                    subs.append(str(entry[0]))
+                elif isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                    subs.append(str(entry[1]))
                 elif isinstance(entry, str):
                     subs.append(entry)
         default_sub = DEFAULT_SUBCATEGORY.get(cat, "General")
@@ -118,9 +118,15 @@ def _run_scan_worker(folder_str: str) -> None:
         plan = ENGINE.scan_and_plan(target, progress_cb=on_progress)
         CURRENT_PLAN = plan
         g = ENGINE.group_plan(plan)
+        offline_hits = sum(1 for it in plan if getattr(it, "matched_by", "") == "05_cascade_ollama_fallback")
+        offline_note = (
+            f" Warning: Ollama was unreachable for {offline_hits} file(s) — held in Review Queue."
+            if offline_hits
+            else ""
+        )
         STATUS_BANNER = (
             f"Scanned {len(plan)} files ({_fmt_size(stats['total_bytes'])}) in '{folder_str}' — "
-            f"{len(ready_items)} ready to move, {len(review_items)} queued for review."
+            f"{g['ready_count']} ready to move, {g['review_count']} queued for review.{offline_note}"
         )
         with SCAN_LOCK:
             SCAN_STATE["running"] = False
@@ -1132,14 +1138,19 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
 
         if self.path == "/scan":
             folder = form.get("folder", [TARGET_FOLDER])[0].strip()
-            TARGET_FOLDER = folder
+            if not folder:
+                self._redirect("Folder error: Please enter a valid directory path.")
+                return
+            try:
+                resolved_folder = str(Path(folder).resolve())
+                stats = ENGINE.measure_folder(Path(resolved_folder))
+            except Exception as exc:
+                self._redirect(f"Folder error (kept '{TARGET_FOLDER}'): {exc}")
+                return
+            TARGET_FOLDER = resolved_folder
+            folder = resolved_folder
             ENGINE.clf.use_vision_for_sparse_images = "vision" in form
             ENGINE.fast_only = "fast_only" in form
-            try:
-                stats = ENGINE.measure_folder(Path(folder))
-            except Exception as exc:
-                self._redirect(f"Folder error: {exc}")
-                return
             if stats["total_files"] == 0:
                 org_dir = Path(folder) / "Organized"
                 hint = " (Files were already moved into Organized/ — click Undo Last Move or pick another folder.)" if org_dir.exists() else ""

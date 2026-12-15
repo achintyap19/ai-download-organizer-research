@@ -67,7 +67,7 @@ Disambiguation rules:
 3. Support English, Hindi, and Hinglish text seamlessly.
 4. Set needs_review=true if the file has no readable text and an uninformative filename, or if two categories are nearly tied.
 
-Also pick the best canonical subcategory (e.g., Lecture_Notes_Slides, Assignment_Homework, Exam_Paper, Academic_Record, Course_Admin, Research_Paper, Textbook_Ebook, Resume_CV, Cover_Letter, Offer_Appointment_Letter, Invoice_Bill, Receipt_Payment, Bank_Statement, Salary_Slip, Tax_Document, Utility_Bill, Insurance, Investment_Loan, Government_ID, Certificate, Vehicle_Document, Flight_Ticket, Train_Bus_Ticket, Hotel_Booking, Itinerary, Lab_Report, Prescription, Discharge_Summary, Dataset, Source_Code, Config, Notebook, Report_Proposal, Presentation, Contract_Agreement, Meeting_Notes, Screenshot, Photo, Diagram_Chart, Windows_Installer, Document_Bundle, Miscellaneous).
+Also pick the EXACT canonical subcategory from this 70-item list: Academic_Record, Assignment_Homework, Audio_Music, Backup_Other, Bank_Statement, Budget_Expense, Business_Correspondence, Certificate, Config, Contract_Agreement, Course_Admin, Cover_Letter, Dataset, Dev_Package, Diagram_Chart, Discharge_Summary, Document_Bundle, Exam_Paper, Experience_Relieving_Letter, Flight_Ticket, Government_ID, Graphic_Design, Health_Claim, Hobby_Recipe, Hotel_Booking, Insurance, Interview_Assessment, Investment_Loan, Invoice_Bill, Itinerary, Job_Description, Kids_School, Lab_Report, Lecture_Notes_Slides, Linux_Package, Mac_Installer, Manual_Warranty, Media_Bundle, Meeting_Notes, Meme_Social, Miscellaneous, Mobile_App, Notebook, Offer_Appointment_Letter, Photo, Policy_Handbook, Prescription, Presentation, Project_Plan_Tracker, Receipt_Payment, Rent_Property, Report_Proposal, Research_Paper, Resume_CV, Salary_Slip, Screenshot, Source_Code, Source_Code_Archive, Tax_Document, Textbook_Ebook, Train_Bus_Ticket, Unclassifiable, Utility_Bill, Vaccination_Record, Vehicle_Document, Video, Visa_Application, Voice_Recording, Wallpaper, Windows_Installer.
 Return ONLY compact JSON with keys: {"category": str, "subcategory": str, "confidence": float, "secondary_category": str, "needs_review": bool}. Do not include explanations."""
 
 JSON_SCHEMA: Dict[str, Any] = {
@@ -257,7 +257,7 @@ class LocalLLMClassifier(BaseClassifier):
                 file_path=r.path,
                 category="Other",
                 confidence=0.95,
-                tags=["guardrail:empty_or_partial"],
+                tags=["guardrail:empty_or_partial", "rule:guardrail:empty_or_partial", "reason:Empty or partial download file"],
                 matched_by=f"{self.tag}_guardrail",
                 needs_review=True,
             )
@@ -266,7 +266,7 @@ class LocalLLMClassifier(BaseClassifier):
                 file_path=r.path,
                 category="Other",
                 confidence=0.25,
-                tags=["guardrail:password_protected"],
+                tags=["guardrail:password_protected", "rule:guardrail:password_protected", "reason:Password-protected file (held for review)"],
                 matched_by=f"{self.tag}_guardrail",
                 needs_review=True,
             )
@@ -275,7 +275,7 @@ class LocalLLMClassifier(BaseClassifier):
                 file_path=r.path,
                 category="Software_Installers",
                 confidence=0.99,
-                tags=["fastpath:installer_ext"],
+                tags=["fastpath:installer_ext", "rule:fastpath:installer_ext", "reason:Installer extension fastpath"],
                 matched_by=f"{self.tag}_fastpath",
                 needs_review=False,
             )
@@ -284,7 +284,7 @@ class LocalLLMClassifier(BaseClassifier):
                 file_path=r.path,
                 category="Archives_Compressed",
                 confidence=0.99,
-                tags=["fastpath:archive_ext"],
+                tags=["fastpath:archive_ext", "rule:fastpath:archive_ext", "reason:Archive extension fastpath"],
                 matched_by=f"{self.tag}_fastpath",
                 needs_review=False,
             )
@@ -293,7 +293,7 @@ class LocalLLMClassifier(BaseClassifier):
                 file_path=r.path,
                 category="Media_Audio_Video",
                 confidence=0.99,
-                tags=["fastpath:media_av_ext"],
+                tags=["fastpath:media_av_ext", "rule:fastpath:media_av_ext", "reason:Audio/Video extension fastpath"],
                 matched_by=f"{self.tag}_fastpath",
                 needs_review=False,
             )
@@ -302,7 +302,7 @@ class LocalLLMClassifier(BaseClassifier):
                 file_path=r.path,
                 category="Media_Images",
                 confidence=0.90,
-                tags=["fastpath:image_no_ocr"],
+                tags=["fastpath:image_no_ocr", "rule:fastpath:image_no_ocr", "reason:Image with sparse OCR text"],
                 matched_by=f"{self.tag}_fastpath",
                 needs_review=False,
             )
