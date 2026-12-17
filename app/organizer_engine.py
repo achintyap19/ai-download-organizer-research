@@ -116,7 +116,22 @@ class LocalFileOrganizerEngine:
         for idx, (fp, f_size) in enumerate(zip(files, sizes)):
             if progress_cb:
                 progress_cb(idx, total_files, extracted_bytes // 2, total_bytes, "Reading & extracting text", fp.name)
-            rec = self._scan_single_file(fp)
+            try:
+                rec = self._scan_single_file(fp)
+            except Exception as exc:
+                st = fp.stat() if fp.exists() else None
+                rec = scanner_mod.FileRecord(
+                    path=str(fp.resolve()),
+                    name=fp.name,
+                    stem=fp.stem,
+                    extension=fp.suffix.lower(),
+                    size_bytes=st.st_size if st else 0,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                    modified_at=datetime.now(timezone.utc).isoformat(),
+                    sha256="",
+                    extracted_text="",
+                    extraction_status=f"ERROR:{type(exc).__name__}",
+                )
             records.append(rec)
             extracted_bytes += f_size
             if progress_cb:
@@ -141,11 +156,8 @@ class LocalFileOrganizerEngine:
                     "Classifying batch",
                     f"{chunk_recs[0].name} (+{len(chunk_recs)-1} more)" if len(chunk_recs) > 1 else chunk_recs[0].name,
                 )
-            chunk_res = (
-                self.clf.fast_clf.classify_batch(chunk_recs)
-                if self.fast_only
-                else self.clf.classify_batch(chunk_recs)
-            )
+            self.clf.fast_only = self.fast_only
+            chunk_res = self.clf.classify_batch(chunk_recs)
             results.extend(chunk_res)
             classified_bytes += sum(chunk_sizes)
             if progress_cb:
@@ -215,7 +227,7 @@ class LocalFileOrganizerEngine:
         if rec is not None:
             vec = self.clf.embed_record(rec)
             self.clf.correction_mem.record_correction(rec, vec, new_category, subcat)
-        if target.rule_id:
+        if target.rule_id and new_category != target.category:
             self.clf.correction_mem.record_rule_strike(target.rule_id)
 
         target.category = new_category

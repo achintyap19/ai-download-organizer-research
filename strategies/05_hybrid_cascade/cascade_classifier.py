@@ -135,6 +135,7 @@ TAXONOMY_SUBCATEGORY_RULES: Dict[str, List[Tuple[str, str]]] = {
         (r"\.(exe|msi|msix)$|setup|installer|windows|win64|x64", "Windows_Installer"),
     ],
     "Study_Learning": [
+        (r"\b\d{4}\.\d{4,5}(?:v\d+)?\b", "Research_Paper"),
         (r"marksheet|transcript|grade\s+card|cgpa|sgpa|result|degree", "Academic_Record"),
         (r"assignment|homework|lab\s+manual|practical|submission|problem\s+set", "Assignment_Homework"),
         (r"syllabus|course\s+outline|timetable|schedule|registration|admin", "Course_Admin"),
@@ -179,8 +180,19 @@ DEFAULT_SUBCATEGORY: Dict[str, str] = {
 }
 
 
+def normalize_filename_tokens(name: str) -> str:
+    """Split filenames on _, -, ., spaces, camelCase, and letter/digit boundaries."""
+    if not name:
+        return ""
+    s = re.sub(r"[_\-\.\(\)\[\]/\\]+", " ", name)
+    s = re.sub(r"([a-z])([A-Z])", r"\1 \2", s)
+    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", s)
+    s = re.sub(r"([a-zA-Z])(\d)", r"\1 \2", s)
+    s = re.sub(r"(\d)([a-zA-Z])", r"\1 \2", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def _whole_word_pattern(raw_pat: str) -> str:
-    # Wrap alternatives in whole-word boundaries (unless anchored to file extension like \.pdf$)
     parts = []
     for alt in raw_pat.split("|"):
         a = alt.strip()
@@ -200,8 +212,15 @@ def predict_taxonomy_subcategory_with_reason(
 ) -> Tuple[str, str, str]:
     """Predict canonical subcategory and return (subcategory, human_reason, rule_id)."""
     suppressed = suppressed_rules or {}
-    # Check filename first (stronger signal), then extracted text
-    for scope, text_chunk in (("filename", record.name or ""), ("content", (record.extracted_text or "")[:1500])):
+    clean_name = normalize_filename_tokens(record.name or "")
+    raw_name = record.name or ""
+    body_text = (record.extracted_text or "")[:1500]
+    scopes = [
+        ("filename", raw_name),
+        ("filename", clean_name),
+        ("content", body_text),
+    ]
+    for scope, text_chunk in scopes:
         if not text_chunk:
             continue
         for pattern, subcat in TAXONOMY_SUBCATEGORY_RULES.get(category, []):
@@ -219,12 +238,6 @@ def predict_taxonomy_subcategory_with_reason(
 def predict_taxonomy_subcategory(category: str, record: FileRecord) -> str:
     """Predict exact taxonomy subcategory label (e.g., Invoice_Bill, Lecture_Notes_Slides)."""
     subcat, _, _ = predict_taxonomy_subcategory_with_reason(category, record)
-    return subcat
-
-
-def predict_taxonomy_subcategory(category: str, record: FileRecord) -> str:
-    """Predict exact taxonomy subcategory label (e.g., Invoice_Bill, Lecture_Notes_Slides)."""
-    subcat, _ = predict_taxonomy_subcategory_with_reason(category, record)
     return subcat
 
 
@@ -358,6 +371,7 @@ class HybridCascadeClassifier(BaseClassifier):
         escalate_semantic_cats: bool = True,
         use_screenshot_guardrail: bool = True,
         use_vision_for_sparse_images: bool = False,
+        fast_only: bool = False,
         ollama_model: str = "qwen3.5:4b-8k",
         ollama_tag: str = "04a_ollama_qwen35_4b",
         correction_store_path: Optional[Path] = None,
@@ -366,6 +380,7 @@ class HybridCascadeClassifier(BaseClassifier):
         self.escalate_semantic_cats = escalate_semantic_cats
         self.use_screenshot_guardrail = use_screenshot_guardrail
         self.use_vision_for_sparse_images = use_vision_for_sparse_images
+        self.fast_only = fast_only
         self.fast_clf = SubProtoKNNHybridClassifier()
         self.llm_clf = llm_mod.LocalLLMClassifier(
             backend="ollama",
@@ -541,6 +556,106 @@ class HybridCascadeClassifier(BaseClassifier):
         vec = self._fallback_encoder.encode([text_repr], normalize_embeddings=True)[0]
         return np.asarray(vec, dtype=np.float32)
 
+    def _infer_archive_subcategory(self, filename: str) -> str:
+        low = filename.lower()
+        if any(k in low for k in ("src", "source", "code", "repo", "main", "master", "cpp", "python", "java", "flask", "react", "node", "app", "project", "lab", "git")):
+            return "Source_Code_Archive"
+        if any(k in low for k in ("photo", "photos", "img", "image", "images", "video", "videos", "media", "trip", "album", "pic", "pics", "audio", "music")):
+            return "Media_Bundle"
+        if any(k in low for k in ("doc", "docs", "document", "documents", "paper", "papers", "scan", "scanned", "pdf", "report", "notes", "invoice", "tax", "records")):
+            return "Document_Bundle"
+        return "Backup_Other"
+
+    def _infer_image_subcategory(self, filename: str, default_sub: str = "Photo") -> str:
+        low = filename.lower()
+        if any(k in low for k in ("screenshot", "screen_shot", "screen shot", "snip", "capture")):
+            return "Screenshot"
+        if any(k in low for k in ("whatsapp image", "fb_img", "img-20", "meme", "sticker", "insta", "snapchat")):
+            return "Meme_Social"
+        if re.search(r"(?:^|[_\-\s])fig\d+", low) or any(k in low for k in ("diagram", "chart", "plot", "graph", "architecture", "flowchart", "latency", "benchmark", "curve", "schema")):
+            return "Diagram_Chart"
+        return default_sub
+
+    def _enforce_extension_sanity(self, record: FileRecord, res: ClassificationResult) -> ClassificationResult:
+        if not isinstance(res, ClassificationResult):
+            return ClassificationResult(record.path, 'Other', 0.30, ['subcategory:Unclassifiable', 'reason:Unexpected route type (held in review)'], '05_cascade_guard', True)
+        """Prevent physically impossible media routings (e.g., .jpg placed in Voice_Recording)."""
+        ext = (record.extension or "").lower()
+        cat = res.category
+        tags = list(res.tags or [])
+        subcat = next((t.split(":", 1)[1] for t in tags if t.startswith("subcategory:")), "")
+
+        corrected_cat = None
+        corrected_sub = None
+        guard_note = ""
+
+        if ext in llm_mod.IMAGE_EXTS:
+            if cat in {"Media_Audio_Video", "Software_Installers", "Archives_Compressed"}:
+                corrected_cat = "Media_Images"
+                corrected_sub = predict_taxonomy_subcategory("Media_Images", record)
+                guard_note = f"File type guard ({ext} cannot be {cat})"
+            elif subcat in {"Voice_Recording", "Audio_Music", "Video", "Windows_Installer", "Mac_Installer", "Linux_Package", "Mobile_App", "Dev_Package"}:
+                corrected_cat = "Media_Images"
+                corrected_sub = predict_taxonomy_subcategory("Media_Images", record)
+                guard_note = f"File type guard ({ext} cannot be {subcat})"
+        elif ext in llm_mod.MEDIA_AV_EXTS:
+            if cat != "Media_Audio_Video":
+                corrected_cat = "Media_Audio_Video"
+                corrected_sub = predict_taxonomy_subcategory("Media_Audio_Video", record)
+                guard_note = f"File type guard ({ext} must be Media_Audio_Video)"
+        elif ext in llm_mod.ARCHIVE_EXTS:
+            if cat != "Archives_Compressed":
+                corrected_cat = "Archives_Compressed"
+                corrected_sub = predict_taxonomy_subcategory("Archives_Compressed", record)
+                guard_note = f"File type guard ({ext} must be Archives_Compressed)"
+        elif ext in llm_mod.INSTALLER_EXTS:
+            if cat != "Software_Installers":
+                corrected_cat = "Software_Installers"
+                corrected_sub = predict_taxonomy_subcategory("Software_Installers", record)
+                guard_note = f"File type guard ({ext} must be Software_Installers)"
+
+        if corrected_cat is not None:
+            new_tags = [t for t in tags if not t.startswith(("subcategory:", "subfolder:", "reason:"))] + [
+                f"subcategory:{corrected_sub}",
+                f"subfolder:{corrected_cat}/{corrected_sub}",
+                f"reason:{guard_note}",
+            ]
+            return ClassificationResult(
+                file_path=res.file_path,
+                category=corrected_cat,
+                confidence=min(res.confidence, 0.70),
+                tags=new_tags,
+                matched_by=f"{res.matched_by}_ext_guard",
+                needs_review=True,
+                conflict_with=cat,
+            )
+        return res
+
+    def _resolve_stage1_subcategory(self, fast_res: ClassificationResult, record: FileRecord) -> Tuple[str, str, str]:
+        """Priority for Stage-1: explicit filename keyword -> 03D SubProto -> content keyword -> default."""
+        suppressed = self.correction_mem.rule_strikes
+        clean_name = normalize_filename_tokens(record.name or "")
+        for scope_chunk in (record.name or "", clean_name):
+            if not scope_chunk:
+                continue
+            for pattern, subcat in TAXONOMY_SUBCATEGORY_RULES.get(fast_res.category, []):
+                rule_id = f"kw:{fast_res.category}:{subcat}"
+                if suppressed.get(rule_id, 0) >= 2:
+                    continue
+                m = re.search(_whole_word_pattern(pattern), scope_chunk, re.IGNORECASE)
+                if m:
+                    return subcat, f"Matched keyword '{m.group(0).strip()}' in filename", rule_id
+
+        valid_subs = {s for _, s in TAXONOMY_SUBCATEGORY_RULES.get(fast_res.category, [])}
+        valid_subs.add(DEFAULT_SUBCATEGORY.get(fast_res.category, "Miscellaneous"))
+        subproto = next((t.split(":", 1)[1] for t in (fast_res.tags or []) if t.startswith("subproto:")), "")
+        if subproto in valid_subs:
+            return subproto, f"Semantic prototype ({subproto})", ""
+
+        return predict_taxonomy_subcategory_with_reason(
+            fast_res.category, record, suppressed
+        )
+
     def _route_record(self, record: FileRecord, fast_res: ClassificationResult) -> ClassificationResult:
         self._file_key_hash(record)
 
@@ -577,12 +692,14 @@ class HybridCascadeClassifier(BaseClassifier):
         if img_res is not None:
             return img_res
 
-        # Stage 1: Accept confident 03D prediction (unless its deciding rule was suppressed by user corrections)
-        reason = self._should_escalate(fast_res, record)
+        # Never blindly trust Stage-1 "Other" in full mode — let Qwen inspect it
+        if not getattr(self, "fast_only", False) and fast_res.category == "Other":
+            return "Stage-1 predicted Other (verify with Stage-2)"
+
+        # Stage 1: Accept confident 03D prediction (or any file in Fast Mode)
+        reason = None if getattr(self, "fast_only", False) else self._should_escalate(fast_res, record)
         if reason is None:
-            subcat, sub_reason, kw_rule = predict_taxonomy_subcategory_with_reason(
-                fast_res.category, record, self.correction_mem.rule_strikes
-            )
+            subcat, sub_reason, kw_rule = self._resolve_stage1_subcategory(fast_res, record)
             deciding_rule = (
                 next((t for t in (fast_res.tags or []) if t.startswith(("guardrail:", "fastpath:"))), "")
                 or kw_rule
@@ -612,9 +729,7 @@ class HybridCascadeClassifier(BaseClassifier):
             llm_res = self.llm_clf.classify(record)
         except Exception as exc:
             logging.warning("Ollama unavailable/failed for %s (%s); falling back to Stage-1 + review.", record.name, exc)
-            subcat, sub_reason, kw_rule = predict_taxonomy_subcategory_with_reason(
-                fast_res.category, record, self.correction_mem.rule_strikes
-            )
+            subcat, sub_reason, kw_rule = self._resolve_stage1_subcategory(fast_res, record)
             return ClassificationResult(
                 file_path=record.path,
                 category=fast_res.category,
@@ -637,7 +752,7 @@ class HybridCascadeClassifier(BaseClassifier):
             and fast_res.category not in {"Other", "Media_Images"}
             and fast_res.confidence >= 0.52
         ):
-            subcat = predict_taxonomy_subcategory(fast_res.category, record)
+            subcat, sub_reason, kw_rule = self._resolve_stage1_subcategory(fast_res, record)
             return ClassificationResult(
                 file_path=record.path,
                 category=fast_res.category,
@@ -647,6 +762,8 @@ class HybridCascadeClassifier(BaseClassifier):
                     f"subcategory:{subcat}",
                     f"subfolder:{fast_res.category}/{subcat}",
                     "cascade:ensemble_rescue_from_other",
+                    f"rule:{kw_rule or '05_cascade_ensemble_rescue'}",
+                    f"reason:Stage-1 rescue ({fast_res.category}) · {sub_reason}",
                 ],
                 matched_by="05_cascade_ensemble_rescue",
                 needs_review=False,
@@ -671,12 +788,18 @@ class HybridCascadeClassifier(BaseClassifier):
             deciding_rule = "05_cascade_stage2_04a"
         else:
             if qwen_sub:
-                logging.info("Qwen returned non-canonical subcategory %r for %s; using keyword rule.", qwen_sub, llm_res.category)
-            subcat, kw_reason, kw_rule = predict_taxonomy_subcategory_with_reason(
-                llm_res.category, record, self.correction_mem.rule_strikes
-            )
-            full_reason = f"Category by Qwen3.5 AI · {kw_reason}"
-            deciding_rule = kw_rule or "05_cascade_stage2_04a"
+                logging.info("Qwen returned non-canonical subcategory %r for %s; using SubProto/keyword fallback.", qwen_sub, llm_res.category)
+            subproto = next((t.split(":", 1)[1] for t in (fast_res.tags or []) if t.startswith("subproto:")), "")
+            if fast_res.category == llm_res.category and subproto in valid_subs:
+                subcat = subproto
+                full_reason = f"Category by Qwen3.5 AI · Semantic prototype ({subproto})"
+                deciding_rule = "05_cascade_stage2_04a"
+            else:
+                subcat, kw_reason, kw_rule = predict_taxonomy_subcategory_with_reason(
+                    llm_res.category, record, self.correction_mem.rule_strikes
+                )
+                full_reason = f"Category by Qwen3.5 AI · {kw_reason}"
+                deciding_rule = kw_rule or "05_cascade_stage2_04a"
 
         tags = [t for t in (llm_res.tags or []) if not t.startswith(("subcategory:", "reason:", "rule:"))] + [
             f"subcategory:{subcat}",
@@ -730,7 +853,27 @@ class HybridCascadeClassifier(BaseClassifier):
             if hasattr(self.fast_clf, "classify_batch")
             else [self.fast_clf.classify(r) for r in records]
         )
-        results = [self._route_record(r, f_res) for r, f_res in zip(records, stage1_results)]
+        results: List[ClassificationResult] = []
+        for r, f_res in zip(records, stage1_results):
+            try:
+                routed = self._route_record(r, f_res)
+                routed = self._enforce_extension_sanity(r, routed)
+            except Exception:
+                logging.exception("Per-file routing error for %s; isolating into Review Queue.", r.name)
+                routed = ClassificationResult(
+                    file_path=r.path,
+                    category="Other",
+                    confidence=0.0,
+                    tags=[
+                        "subcategory:Unclassifiable",
+                        "subfolder:Other/Unclassifiable",
+                        "cascade:per_file_error_isolated",
+                        "reason:Error inspecting file (held in review)",
+                    ],
+                    matched_by="05_cascade_error_isolated",
+                    needs_review=True,
+                )
+            results.append(routed)
         elapsed = time.perf_counter() - t0
         if len(records) > 1:
             pct = 100.0 * self.escalated_count / len(records)

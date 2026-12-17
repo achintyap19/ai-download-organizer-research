@@ -323,8 +323,7 @@ class LocalLLMClassifier(BaseClassifier):
         if ck not in self.cache:
             parsed = self._call_llm(_build_user_prompt(record))
             self.cache[ck] = parsed
-            if len(self.cache) % 25 == 0:
-                self._save_cache()
+            self._save_cache()
 
         obj = self.cache[ck]
         cat = obj.get("category", "Other")

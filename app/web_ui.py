@@ -294,7 +294,13 @@ def render_html() -> str:
     suppressed_html = ""
     if suppressed_rules:
         rule_badges = " ".join(
-            f'<span class="badge badge-warn">{html.escape(r)} (corrected {cnt}x &rarr; escalated to Qwen)</span>'
+            f'<span class="badge badge-warn" style="display:inline-flex;align-items:center;gap:8px;">'
+            f'{html.escape(r)} (off after {cnt} category fixes)'
+            f'<form method="post" action="/reenable_rule" style="margin:0;display:inline;">'
+            f'<input type="hidden" name="csrf_token" value="{CSRF_TOKEN}" />'
+            f'<input type="hidden" name="rule_id" value="{html.escape(r)}" />'
+            f'<button type="submit" class="btn btn-secondary btn-sm" style="padding:2px 8px;font-size:11px;">Turn back on</button>'
+            f'</form></span>'
             for r, cnt in sorted(suppressed_rules.items())
         )
         suppressed_html = f'<div style="padding:14px 22px 0;font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:8px;"><span>Auto-disabled rules:</span>{rule_badges}</div>'
@@ -1200,6 +1206,14 @@ class OrganizerHTTPHandler(BaseHTTPRequestHandler):
                 self._redirect("Removed correction entry from local memory.")
             else:
                 self._redirect("Correction entry not found.")
+
+        elif self.path == "/reenable_rule":
+            rule_id = form.get("rule_id", [""])[0].strip()
+            if rule_id:
+                ENGINE.clf.correction_mem.reset_rule_strikes(rule_id)
+                self._redirect(f"Turned rule '{rule_id}' back on.")
+            else:
+                self._redirect("Rule identifier missing.")
 
         elif self.path == "/confirm_move":
             if not CURRENT_PLAN:

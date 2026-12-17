@@ -10,10 +10,10 @@ from shared.scanner import scan_directory
 
 
 def _load_classifier():
-    spec = importlib.util.spec_from_file_location("rule_cls", ROOT / "strategies/01_rule_based/classifier.py")
+    spec = importlib.util.spec_from_file_location("rule_cls", ROOT / "strategies/05_hybrid_cascade/cascade_classifier.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.RuleBasedClassifier(content_aware=True)
+    return mod.HybridCascadeClassifier(fast_only=True)
 
 
 def test_corrupt_and_password_protected_pdfs(tmp_path: Path):
@@ -54,6 +54,6 @@ def test_corrupt_and_password_protected_pdfs(tmp_path: Path):
 
     # Pipeline never crashes, flags unreadable files for review, and routes unknown PDFs safely
     assert results["broken_download.pdf"].needs_review is True
-    assert results["bank_statement_locked.pdf"].category == "Finance_Invoices"
+    assert results["bank_statement_locked.pdf"].category == "Other" and results["bank_statement_locked.pdf"].needs_review is True
     assert results["bank_statement_locked.pdf"].needs_review is True
-    assert results["toaster_manual.pdf"].category == "Uncategorized_Misc"
+    assert results["toaster_manual.pdf"].category == "Home_Household"

@@ -139,6 +139,24 @@ SUBCATEGORY_PROTOTYPES: Dict[str, List[str]] = {
     ],
 }
 
+
+SUBPROTO_CANONICAL_LABELS: Dict[str, List[str]] = {
+    "Study_Learning": ["Lecture_Notes_Slides", "Assignment_Homework", "Exam_Paper", "Research_Paper", "Academic_Record"],
+    "Work_Professional": ["Report_Proposal", "Contract_Agreement", "Meeting_Notes", "Policy_Handbook", "Presentation"],
+    "Career_Jobs": ["Resume_CV", "Cover_Letter", "Offer_Appointment_Letter", "Experience_Relieving_Letter", "Job_Description"],
+    "Finance_Money": ["Invoice_Bill", "Bank_Statement", "Tax_Document", "Salary_Slip", "Utility_Bill"],
+    "Personal_IDs_Records": ["Government_ID", "Vehicle_Document", "Certificate", "Certificate"],
+    "Travel": ["Flight_Ticket", "Train_Bus_Ticket", "Hotel_Booking", "Visa_Application"],
+    "Health_Medical": ["Lab_Report", "Lab_Report", "Prescription", "Discharge_Summary"],
+    "Home_Household": ["Rent_Property", "Manual_Warranty", "Rent_Property", "Kids_School"],
+    "Software_Installers": ["Windows_Installer", "Mac_Installer", "Dev_Package"],
+    "Archives_Compressed": ["Backup_Other", "Source_Code_Archive"],
+    "Media_Images": ["Photo", "Screenshot"],
+    "Media_Audio_Video": ["Video", "Audio_Music"],
+    "Data_Code": ["Dataset", "Source_Code", "Config"],
+    "Other": ["Unclassifiable", "Miscellaneous"],
+}
+
 TOKEN_SPLIT_RE = re.compile(r"[_\-\.\(\)\[\]\s]+")
 NOISE_STEM_RE = re.compile(
     r"(?i)\b(?:img|dsc|pxl|vid|aud|ptt|wa\d+|whatsapp|image|photo|screenshot|screen\s*shot|scan|scanned|doc|document|file|untitled|download|copy|final|new|sample|altacv|template)\b|\b\d{4,}\b"
@@ -467,15 +485,32 @@ class SubProtoKNNHybridClassifier(BaseClassifier):
         p2 = float(probs[second_idx])
         margin = p1 - p2
 
+        subproto_tag = ""
+        try:
+            q_emb = encode_cached_records(self.encoder, [r])[0]
+            cols = np.where(self.sub_proto_class_ids == top_idx)[0]
+            labels_for_cat = SUBPROTO_CANONICAL_LABELS.get(top_cat, [])
+            if len(cols) > 0 and len(cols) == len(labels_for_cat):
+                sims = self.sub_proto_vecs[cols] @ q_emb
+                best_j = int(np.argmax(sims))
+                if float(sims[best_j]) >= 0.72:
+                    subproto_tag = f"subproto:{labels_for_cat[best_j]}"
+        except Exception:
+            subproto_tag = ""
+
         needs_review = (p1 < self.conf_threshold) or (margin < self.margin_threshold)
-        if r.extraction_status == "CORRUPT" and len(_sanitize_stem(r.stem)) < 6:
+        if str(r.extraction_status or "").startswith("CORRUPT"):
             needs_review = True
+
+        tags = [f"top2:{second_cat}:{p2:.2f}", f"wknn:{self.w_knn:.2f}"]
+        if subproto_tag:
+            tags.append(subproto_tag)
 
         return ClassificationResult(
             file_path=r.path,
             category=top_cat,
             confidence=round(p1, 4),
-            tags=[f"top2:{second_cat}:{p2:.2f}", f"wknn:{self.w_knn:.2f}"],
+            tags=tags,
             matched_by="strategy03d_subproto_knn_hybrid",
             needs_review=needs_review,
             conflict_with=second_cat if margin < self.margin_threshold else None,
