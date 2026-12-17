@@ -25,3 +25,5 @@ datasets/real_wild_downloads/
 user_corrections.joblib
 .organizer_history.json
 !strategies/03_dense_embeddings/artifacts/hybrid_dense_sparse_v3_14cat.joblib
+
+datasets/test_set_claude/
