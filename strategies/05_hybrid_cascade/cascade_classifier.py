@@ -164,7 +164,7 @@ TAXONOMY_SUBCATEGORY_RULES: Dict[str, List[Tuple[str, str]]] = {
 }
 
 DEFAULT_SUBCATEGORY: Dict[str, str] = {
-    "Archives_Compressed": "Backup_Other",
+    "Archives_Compressed": "Document_Bundle",
     "Career_Jobs": "Resume_CV",
     "Data_Code": "Source_Code",
     "Finance_Money": "Invoice_Bill",
@@ -236,21 +236,22 @@ def predict_taxonomy_subcategory_with_reason(
     return DEFAULT_SUBCATEGORY.get(category, "Miscellaneous"), "Default subcategory", ""
 
 
-    def _infer_archive_name(filename: str) -> str:
-        low = (filename or "").lower()
-        if any(k in low for k in ("src", "source", "code", "repo", "main", "master", "cpp", "python", "java", "flask", "react", "node", "app", "project", "lab", "git")):
-            return "Source_Code_Archive"
-        if any(k in low for k in ("photo", "photos", "img", "image", "images", "video", "videos", "media", "trip", "album", "pic", "pics", "audio", "music")):
-            return "Media_Bundle"
-        if any(k in low for k in ("doc", "docs", "document", "documents", "paper", "papers", "scan", "scanned", "pdf", "report", "notes", "invoice", "tax", "records")):
-            return "Document_Bundle"
-        return "Backup_Other"
+def _infer_archive_name(filename: str) -> str:
+    low = (filename or "").lower()
+    if any(k in low for k in ("src", "source", "code", "repo", "main", "master", "cpp", "python", "java", "flask", "react", "node", "app", "project", "lab", "git", "brand", "assets")):
+        return "Source_Code_Archive"
+    if any(k in low for k in ("photo", "photos", "img", "image", "images", "video", "videos", "media", "trip", "holiday", "album", "pic", "pics", "audio", "music")):
+        return "Media_Bundle"
+    if any(k in low for k in ("doc", "docs", "document", "documents", "paper", "papers", "scan", "scanned", "pdf", "report", "notes", "invoice", "tax", "records", "data", "backup", "archive")):
+        return "Document_Bundle"
+    return "Document_Bundle"
+
 
 def predict_taxonomy_subcategory(category: str, record: FileRecord) -> str:
     """Predict exact taxonomy subcategory label (e.g., Invoice_Bill, Lecture_Notes_Slides)."""
     subcat, _, _ = predict_taxonomy_subcategory_with_reason(category, record)
     if category == "Archives_Compressed" and hasattr(record, "name"):
-        return self._infer_archive_subcategory(record.name) if "self" in locals() else _infer_archive_name(record.name)
+        return _infer_archive_name(record.name)
     return subcat
 
 
@@ -506,7 +507,10 @@ class HybridCascadeClassifier(BaseClassifier):
         if ext not in llm_mod.IMAGE_EXTS:
             return None
         text = (r.extracted_text or "").strip()
-        if not DOC_ANCHOR_RE.search(text) and (SCREENSHOT_NAME_RE.search(r.name) or len(text) < 220):
+        combined_signal = f"{r.name} {text}"
+        if DOC_ANCHOR_RE.search(combined_signal):
+            return None
+        if SCREENSHOT_NAME_RE.search(r.name) or len(text) < 220:
             subcat, sub_reason, _ = predict_taxonomy_subcategory_with_reason(
                 "Media_Images", r, self.correction_mem.rule_strikes
             )
@@ -571,20 +575,23 @@ class HybridCascadeClassifier(BaseClassifier):
         return np.asarray(vec, dtype=np.float32)
 
     def _infer_archive_subcategory(self, filename: str) -> str:
-        low = filename.lower()
-        if any(k in low for k in ("src", "source", "code", "repo", "main", "master", "cpp", "python", "java", "flask", "react", "node", "app", "project", "lab", "git")):
+        low = (filename or "").lower()
+        if any(k in low for k in ("src", "source", "code", "repo", "main", "master", "cpp", "python", "java", "flask", "react", "node", "app", "project", "lab", "git", "brand", "assets")):
             return "Source_Code_Archive"
-        if any(k in low for k in ("photo", "photos", "img", "image", "images", "video", "videos", "media", "trip", "album", "pic", "pics", "audio", "music")):
+        if any(k in low for k in ("photo", "photos", "img", "image", "images", "video", "videos", "media", "trip", "holiday", "album", "pic", "pics", "audio", "music")):
             return "Media_Bundle"
-        if any(k in low for k in ("doc", "docs", "document", "documents", "paper", "papers", "scan", "scanned", "pdf", "report", "notes", "invoice", "tax", "records")):
+        if any(k in low for k in ("doc", "docs", "document", "documents", "paper", "papers", "scan", "scanned", "pdf", "report", "notes", "invoice", "tax", "records", "data", "backup", "archive")):
             return "Document_Bundle"
-        return "Backup_Other"
+        return "Document_Bundle"
 
     def _infer_image_subcategory(self, filename: str, default_sub: str = "Photo") -> str:
         low = filename.lower()
         if any(k in low for k in ("screenshot", "screen_shot", "screen shot", "snip", "capture")):
             return "Screenshot"
-        if any(k in low for k in ("whatsapp image", "fb_img", "img-20", "meme", "sticker", "insta", "snapchat")):
+        if any(k in low for k in ("meme", "funny", "sticker", "insta", "snapchat")) or (
+            any(k in low for k in ("whatsapp image", "fb_img", "img-20"))
+            and not any(k in low for k in ("receipt", "bill", "invoice", "ticket", "pan", "aadhaar", "passport", "prescription"))
+        ):
             return "Meme_Social"
         if re.search(r"(?:^|[_\-\s])fig\d+", low) or any(k in low for k in ("diagram", "chart", "plot", "graph", "architecture", "flowchart", "latency", "benchmark", "curve", "schema")):
             return "Diagram_Chart"

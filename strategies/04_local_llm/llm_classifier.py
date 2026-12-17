@@ -84,6 +84,15 @@ JSON_SCHEMA: Dict[str, Any] = {
 }
 
 
+def _infer_archive_subcategory_tag(filename: str) -> str:
+    low = (filename or "").lower()
+    if any(k in low for k in ("src", "source", "code", "repo", "main", "master", "cpp", "python", "java", "flask", "react", "node", "app", "project", "lab", "git", "brand", "assets")):
+        return "Source_Code_Archive"
+    if any(k in low for k in ("photo", "photos", "img", "image", "images", "video", "videos", "media", "trip", "holiday", "album", "pic", "pics", "audio", "music")):
+        return "Media_Bundle"
+    return "Document_Bundle"
+
+
 def _build_user_prompt(r: FileRecord) -> str:
     text = re.sub(r"\s+", " ", (r.extracted_text or "")).strip()
     if len(text) > 2400:
@@ -286,11 +295,18 @@ class LocalLLMClassifier(BaseClassifier):
                 needs_review=False,
             )
         if ext in ARCHIVE_EXTS:
+            subcat = _infer_archive_subcategory_tag(r.name)
             return ClassificationResult(
                 file_path=r.path,
                 category="Archives_Compressed",
                 confidence=0.99,
-                tags=["fastpath:archive_ext", "rule:fastpath:archive_ext", "reason:Archive extension fastpath"],
+                tags=[
+                    f"subcategory:{subcat}",
+                    f"subfolder:Archives_Compressed/{subcat}",
+                    "fastpath:archive_ext",
+                    "rule:fastpath:archive_ext",
+                    "reason:Archive extension fastpath",
+                ],
                 matched_by=f"{self.tag}_fastpath",
                 needs_review=False,
             )
