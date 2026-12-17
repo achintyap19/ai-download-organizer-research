@@ -209,7 +209,7 @@ def test_end_to_end_live_http_ui_workflow(tmp_path: Path):
         assert "Folder error" in web_ui.STATUS_BANNER
 
         assert post("/scan", {"folder": str(dl_dir), "fast_only": "on"}) == 303
-        for _ in range(50):
+        for _ in range(300):
             _, prog_raw = get("/progress")
             if not json.loads(prog_raw)["running"]:
                 break

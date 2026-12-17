@@ -94,6 +94,7 @@ TAXONOMY_SUBCATEGORY_RULES: Dict[str, List[Tuple[str, str]]] = {
         (r"budget|expense|ledger|monthly\s+spend|cashflow", "Budget_Expense"),
     ],
     "Health_Medical": [
+        (r"(?:vaccin\w*|immuniz\w*|covid[_\s-]?cert\w*)", "Vaccination_Record"),
         (r"discharge\s+summary|admitted|admission|hospitalization", "Discharge_Summary"),
         (r"claim|tpa\b|reimbursement|cashless|health\s+insurance", "Health_Claim"),
         (r"lab|blood|pathology|cbc|hemoglobin|thyroid|lipid|glucose|reference\s+range", "Lab_Report"),
@@ -235,9 +236,21 @@ def predict_taxonomy_subcategory_with_reason(
     return DEFAULT_SUBCATEGORY.get(category, "Miscellaneous"), "Default subcategory", ""
 
 
+    def _infer_archive_name(filename: str) -> str:
+        low = (filename or "").lower()
+        if any(k in low for k in ("src", "source", "code", "repo", "main", "master", "cpp", "python", "java", "flask", "react", "node", "app", "project", "lab", "git")):
+            return "Source_Code_Archive"
+        if any(k in low for k in ("photo", "photos", "img", "image", "images", "video", "videos", "media", "trip", "album", "pic", "pics", "audio", "music")):
+            return "Media_Bundle"
+        if any(k in low for k in ("doc", "docs", "document", "documents", "paper", "papers", "scan", "scanned", "pdf", "report", "notes", "invoice", "tax", "records")):
+            return "Document_Bundle"
+        return "Backup_Other"
+
 def predict_taxonomy_subcategory(category: str, record: FileRecord) -> str:
     """Predict exact taxonomy subcategory label (e.g., Invoice_Bill, Lecture_Notes_Slides)."""
     subcat, _, _ = predict_taxonomy_subcategory_with_reason(category, record)
+    if category == "Archives_Compressed" and hasattr(record, "name"):
+        return self._infer_archive_subcategory(record.name) if "self" in locals() else _infer_archive_name(record.name)
     return subcat
 
 
@@ -497,6 +510,7 @@ class HybridCascadeClassifier(BaseClassifier):
             subcat, sub_reason, _ = predict_taxonomy_subcategory_with_reason(
                 "Media_Images", r, self.correction_mem.rule_strikes
             )
+            subcat = self._infer_image_subcategory(r.name, subcat)
             return ClassificationResult(
                 file_path=r.path,
                 category="Media_Images",
