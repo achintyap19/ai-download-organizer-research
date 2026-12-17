@@ -77,6 +77,7 @@ TAXONOMY_SUBCATEGORY_RULES: Dict[str, List[Tuple[str, str]]] = {
         (r"job\s+description|\bjd\b|responsibilities|qualifications|role\s+overview", "Job_Description"),
     ],
     "Data_Code": [
+        (r"\b(?:schema|ddl|migration|database|sql|error\.log|log|traceback|stack\s*trace)\b", "Database"),
         (r"\.(json|yaml|yml|toml|ini|env|xml|cfg|conf)$|config|settings", "Config"),
         (r"\.(csv|tsv|parquet|xlsx|xls|sql|db)$|dataset|rows|columns|schema", "Dataset"),
         (r"\.ipynb$|jupyter|nbformat|cells", "Notebook"),
@@ -94,6 +95,7 @@ TAXONOMY_SUBCATEGORY_RULES: Dict[str, List[Tuple[str, str]]] = {
         (r"budget|expense|ledger|monthly\s+spend|cashflow", "Budget_Expense"),
     ],
     "Health_Medical": [
+        (r"\b(?:gym|diet|workout|fitness|nutrition|calorie|protein|health\s*plan)\b", "Hobby_Recipe"),
         (r"(?:vaccin\w*|immuniz\w*|covid[_\s-]?cert\w*)", "Vaccination_Record"),
         (r"discharge\s+summary|admitted|admission|hospitalization", "Discharge_Summary"),
         (r"claim|tpa\b|reimbursement|cashless|health\s+insurance", "Health_Claim"),
@@ -102,6 +104,7 @@ TAXONOMY_SUBCATEGORY_RULES: Dict[str, List[Tuple[str, str]]] = {
         (r"prescription|\brx\b|tablet|capsule|mg\b|dosage|doctor|dr\.", "Prescription"),
     ],
     "Home_Household": [
+        (r"\b(?:grocery|groceries|kirana|sabzi|ration|milk|doodh|atta|household)\b", "Hobby_Recipe"),
         (r"recipe|ingredients|tablespoon|teaspoon|bake|cook|hobby", "Hobby_Recipe"),
         (r"school|ptm\b|parent|student|class\s+[ivx0-9]+|fee\s+notice|circular", "Kids_School"),
         (r"manual|warranty|user\s+guide|troubleshooting|specifications|model\s+no", "Manual_Warranty"),
@@ -136,6 +139,7 @@ TAXONOMY_SUBCATEGORY_RULES: Dict[str, List[Tuple[str, str]]] = {
         (r"\.(exe|msi|msix)$|setup|installer|windows|win64|x64", "Windows_Installer"),
     ],
     "Study_Learning": [
+        (r"\b(?:lecture|notes|नोट्स|syllabus|course\s*notes|slides)\b", "Lecture_Notes_Slides"),
         (r"\b\d{4}\.\d{4,5}(?:v\d+)?\b", "Research_Paper"),
         (r"marksheet|transcript|grade\s+card|cgpa|sgpa|result|degree", "Academic_Record"),
         (r"assignment|homework|lab\s+manual|practical|submission|problem\s+set", "Assignment_Homework"),
@@ -238,10 +242,10 @@ def predict_taxonomy_subcategory_with_reason(
 
 def _infer_archive_name(filename: str) -> str:
     low = (filename or "").lower()
-    if any(k in low for k in ("src", "source", "code", "repo", "main", "master", "cpp", "python", "java", "flask", "react", "node", "app", "project", "lab", "git", "brand", "assets")):
-        return "Source_Code_Archive"
     if any(k in low for k in ("photo", "photos", "img", "image", "images", "video", "videos", "media", "trip", "holiday", "album", "pic", "pics", "audio", "music")):
         return "Media_Bundle"
+    if any(k in low for k in ("src", "source", "code", "repo", "main", "master", "cpp", "python", "java", "flask", "react", "node", "app", "project", "lab", "git", "brand", "assets")):
+        return "Source_Code_Archive"
     if any(k in low for k in ("doc", "docs", "document", "documents", "paper", "papers", "scan", "scanned", "pdf", "report", "notes", "invoice", "tax", "records", "data", "backup", "archive")):
         return "Document_Bundle"
     return "Document_Bundle"
@@ -713,12 +717,13 @@ class HybridCascadeClassifier(BaseClassifier):
         if img_res is not None:
             return img_res
 
-        # Never blindly trust Stage-1 "Other" in full mode — let Qwen inspect it
-        if not getattr(self, "fast_only", False) and fast_res.category == "Other":
-            return "Stage-1 predicted Other (verify with Stage-2)"
-
         # Stage 1: Accept confident 03D prediction (or any file in Fast Mode)
-        reason = None if getattr(self, "fast_only", False) else self._should_escalate(fast_res, record)
+        if getattr(self, "fast_only", False):
+            reason = None
+        elif fast_res.category == "Other":
+            reason = "stage1_other"
+        else:
+            reason = self._should_escalate(fast_res, record)
         if reason is None:
             subcat, sub_reason, kw_rule = self._resolve_stage1_subcategory(fast_res, record)
             deciding_rule = (

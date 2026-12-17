@@ -41,7 +41,7 @@ TAXONOMY_CATEGORIES: List[str] = [
 TEMP_EXTS = {".crdownload", ".part", ".tmp", ".download"}
 INSTALLER_EXTS = {".exe", ".msi", ".msix", ".deb", ".rpm", ".appimage", ".dmg", ".pkg", ".apk", ".whl", ".jar", ".vsix"}
 ARCHIVE_EXTS = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".xz", ".bz2"}
-MEDIA_AV_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac"}
+MEDIA_AV_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac", ".opus"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".heic"}
 
 SYSTEM_PROMPT = """You are a precise file-organization classifier for a user's Downloads folder.
@@ -52,14 +52,14 @@ Classify each file into EXACTLY ONE primary category from this 14-category taxon
 - Finance_Money: tax invoices, GST bills, purchase receipts, bank/credit card statements, UPI/NEFT receipts, ITR/Form 16, salary payslips, loan/EMI schedules, utility bills (electricity/internet/mobile), insurance premium receipts.
 - Personal_IDs_Records: government ID cards (Aadhaar, PAN, passport, driving licence, voter ID), vehicle registration (RC) and PUC certificates, birth/marriage/domicile certificates, notarized affidavits.
 - Travel: flight e-tickets, boarding passes, IRCTC train/bus tickets, hotel bookings, travel itineraries, visas, travel insurance.
-- Health_Medical: pathology/blood lab reports, MRI/CT/X-ray radiology reports, doctor prescriptions (Rx), hospital discharge summaries, vaccination certificates, health insurance TPA claims.
+- Health_Medical: pathology/blood lab reports, MRI/CT/X-ray radiology reports, doctor prescriptions (Rx), hospital discharge summaries, vaccination certificates, health insurance TPA claims, workout/gym routines, fitness plans, and diet/nutrition plans.
 - Home_Household: residential rent/lease agreements, appliance user manuals & warranties, housing society/RWA notices, municipal property tax, school parent circulars/PTM/report cards, cooking recipes, household checklists.
 - Software_Installers: OS installers and setup packages (.exe, .msi, .dmg, .pkg, .deb, .apk, .whl, .jar).
 - Archives_Compressed: compressed archive bundles (.zip, .rar, .7z, .tar.gz).
 - Media_Images: standalone camera photos, wallpapers, screenshots, UI mockups, logos, icons without document purpose.
 - Media_Audio_Video: video recordings, movies, audio tracks, podcasts, voice notes.
-- Data_Code: structured datasets (.csv, .tsv, .parquet, .json) and source code/config files (.py, .js, .java, .cpp, .sql, .yaml, .ipynb).
-- Other: corrupted/unreadable files, password-protected files with no text, fonts, torrents, leisure fiction ebooks, or uncategorizable miscellaneous files.
+- Data_Code: structured datasets (.csv, .tsv, .parquet, .json), source code/config files (.py, .js, .java, .cpp, .sql, .yaml, .ipynb), and log files (.log), error logs, connection/runtime logs, or stack traces.
+- Other: corrupted/unreadable files, password-protected files with no text, fonts, torrents, leisure fiction ebooks, or truly uncategorizable miscellaneous files (do NOT put .log/error logs or diet/fitness plans in Other or Home_Household).
 
 Disambiguation rules:
 1. Classify by document PURPOSE, not container format (e.g., a receipt photo or scanned ID is Finance_Money or Personal_IDs_Records, NOT Media_Images).
@@ -86,10 +86,10 @@ JSON_SCHEMA: Dict[str, Any] = {
 
 def _infer_archive_subcategory_tag(filename: str) -> str:
     low = (filename or "").lower()
-    if any(k in low for k in ("src", "source", "code", "repo", "main", "master", "cpp", "python", "java", "flask", "react", "node", "app", "project", "lab", "git", "brand", "assets")):
-        return "Source_Code_Archive"
     if any(k in low for k in ("photo", "photos", "img", "image", "images", "video", "videos", "media", "trip", "holiday", "album", "pic", "pics", "audio", "music")):
         return "Media_Bundle"
+    if any(k in low for k in ("src", "source", "code", "repo", "main", "master", "cpp", "python", "java", "flask", "react", "node", "app", "project", "lab", "git", "brand", "assets")):
+        return "Source_Code_Archive"
     return "Document_Bundle"
 
 
